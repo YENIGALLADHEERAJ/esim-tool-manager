@@ -11,8 +11,10 @@ in the registry (never the system PATH).
 
 from __future__ import annotations
 
+import importlib
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, TypedDict
 
@@ -43,9 +45,14 @@ def collect(statuses: Iterable[ToolStatus]) -> EnvSpec:
     return EnvSpec(dirs=dirs, vars=variables)
 
 
-def missing_from_path(dirs: Iterable[str], current_path: Optional[str] = None) -> List[str]:
+def missing_from_path(dirs: Iterable[str], current_path: Optional[str] = None,
+                      sep: str = os.pathsep) -> List[str]:
+    """Directories in ``dirs`` not already listed in ``current_path`` (default: $PATH).
+
+    ``sep`` is the list separator; the Windows registry PATH always uses ";".
+    """
     current = current_path if current_path is not None else os.environ.get("PATH", "")
-    entries = {os.path.normcase(os.path.normpath(p)) for p in current.split(os.pathsep) if p}
+    entries = {os.path.normcase(os.path.normpath(p)) for p in current.split(sep) if p}
     return [d for d in dirs if os.path.normcase(os.path.normpath(d)) not in entries]
 
 
@@ -101,7 +108,9 @@ def _persist_posix(script: Path, dry_run: bool) -> List[str]:
 
 
 def _persist_windows(dirs: List[str], dry_run: bool) -> List[str]:
-    import winreg  # only exists on Windows
+    # Imported by name so the module also loads (and type-checks) on Linux and
+    # macOS, and so tests can substitute a fake registry.
+    winreg = importlib.import_module("winreg")
 
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
                         winreg.KEY_READ | winreg.KEY_WRITE) as key:
@@ -109,7 +118,7 @@ def _persist_windows(dirs: List[str], dry_run: bool) -> List[str]:
             current, kind = winreg.QueryValueEx(key, "Path")
         except FileNotFoundError:
             current, kind = "", winreg.REG_EXPAND_SZ
-        new_dirs = missing_from_path(dirs, current)
+        new_dirs = missing_from_path(dirs, current, sep=";")
         if not new_dirs:
             return []
         changes = [f"add {d} to user PATH" for d in new_dirs]
@@ -122,12 +131,14 @@ def _persist_windows(dirs: List[str], dry_run: bool) -> List[str]:
 
 def _broadcast_env_change() -> None:
     """Tell running programs (Explorer, new terminals) that the environment changed."""
-    try:
-        import ctypes
+    if sys.platform != "win32":  # also tells type checkers ctypes.windll exists below
+        return
+    import ctypes
 
-        HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG = 0xFFFF, 0x1A, 0x2
+    HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG = 0xFFFF, 0x1A, 0x2
+    try:
         ctypes.windll.user32.SendMessageTimeoutW(
             HWND_BROADCAST, WM_SETTINGCHANGE, 0, "Environment", SMTO_ABORTIFHUNG, 5000, None
         )
-    except (AttributeError, OSError):
+    except OSError:
         pass

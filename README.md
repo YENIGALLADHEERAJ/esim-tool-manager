@@ -52,7 +52,7 @@ python3 -m esim_tool_manager doctor        # Windows: py -3 -m esim_tool_manager
 
 | System | Command |
 |---|---|
-| Ubuntu 23.04+ / Debian 12+ | `sudo apt install pipx && pipx install .` |
+| Ubuntu 23.04+ / Debian 12+ | `sudo apt install pipx && pipx install . && pipx ensurepath` (then open a new terminal) |
 | Windows, macOS, or inside a virtualenv | `pip install .` |
 
 On Ubuntu 23.04 and later the system Python is *externally managed* (PEP 668), and a plain `pip install` is refused, so use `pipx` or Option A. The tool itself handles this too: on such a Python it installs eSim's Python packages through apt (`python3-numpy`, `python3-pyqt6`, …), the same packages eSim's installer uses, and suggests a virtualenv for the few that have no apt package.

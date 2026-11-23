@@ -17,8 +17,11 @@ jobs:
       - run: pip install ruff mypy
       - name: ruff (pyflakes, pycodestyle, bugbear)
         run: ruff check .
-      - name: mypy (static types)
-        run: mypy
+      - name: mypy (static types, as seen on each OS)
+        run: |
+          mypy --platform linux
+          mypy --platform win32
+          mypy --platform darwin
 
   unit-tests:
     name: unit tests (${{ matrix.os }}, py${{ matrix.python }})
@@ -183,6 +186,7 @@ jobs:
         run: |
           command -v pipx || sudo apt-get install -y pipx
           pipx install .
+          export PATH="$HOME/.local/bin:$PATH"   # where pipx puts commands (pipx ensurepath does this for new shells)
           esim-tm --version
           esim-tm doctor numpy
 

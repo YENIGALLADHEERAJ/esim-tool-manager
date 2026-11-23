@@ -42,11 +42,13 @@ def _os_release(path: Path = Path("/etc/os-release")) -> Dict[str, str]:
 
 def _is_admin(system: str) -> bool:
     if system == "windows":
-        try:
-            import ctypes
+        if sys.platform != "win32":  # also tells type checkers ctypes.windll exists below
+            return False
+        import ctypes
 
+        try:
             return bool(ctypes.windll.shell32.IsUserAnAdmin())
-        except (AttributeError, OSError):
+        except OSError:
             return False
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
