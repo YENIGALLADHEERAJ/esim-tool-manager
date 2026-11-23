@@ -366,7 +366,8 @@ class ToolManager:
         spec = st.spec
         if isinstance(mgr, Pip):
             # pip understands ranges directly: "volare>=0.20.6,<0.21".
-            cmd = mgr.install_cmd(pkg, version, spec=None if version else spec)
+            source = tool.sources.get("pip") if not version else None
+            cmd = mgr.install_cmd(pkg, version, spec=None if version else spec, source=source)
         else:
             if not version:
                 version, note = self._choose_version(tool, mgr, pkg, spec)

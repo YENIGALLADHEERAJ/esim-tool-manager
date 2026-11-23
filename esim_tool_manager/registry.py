@@ -42,6 +42,9 @@ class Tool:
     platforms: List[str] = field(default_factory=list)
     # Version to install when the package manager's latest falls outside version_spec.
     recommended_version: str = ""
+    # Install from this exact source instead of the registry package, e.g. a pinned
+    # GitHub tarball for pip: {"pip": "https://github.com/org/repo/tarball/<commit>"}.
+    sources: Dict[str, str] = field(default_factory=dict)
     # Builds that run but cannot work with eSim, recognised from the version
     # output: [{"regex": "mcode", "reason": "..."}] marks the tool incompatible.
     reject_patterns: List[Dict[str, str]] = field(default_factory=list)

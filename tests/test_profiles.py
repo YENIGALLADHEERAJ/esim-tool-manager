@@ -110,6 +110,21 @@ class RangeAwareInstallTests(unittest.TestCase):
         [item] = tm.plan_install(["volare"])
         self.assertEqual(item.command[-1], "volare>=0.20.6,<0.21")
 
+    def test_pinned_source_overrides_pypi(self):
+        """hdlparse on PyPI no longer builds; eSim installs its fork from a pinned GitHub commit."""
+        reg = Registry.load(profile="esim-2.6")
+        hdlparse = reg.get("hdlparse")
+        self.assertRegex(hdlparse.sources["pip"], r"github\.com/hdl/pyhdlparser/tarball/[0-9a-f]{40}$")
+        tm = make_manager([{"name": "hdlparse", "kind": "python", "version_spec": ">=1.0.4",
+                            "packages": {"pip": "hdlparse"}, "sources": hdlparse.sources}],
+                           responses={("py", "-m", "pip", "--version"): Result(0, "pip 25"),
+                                      ("py", "-c"): Result(0, "{}")},
+                           config_data={"python": "py"})
+        [item] = tm.plan_install(["hdlparse"])
+        self.assertEqual(item.command[-1], hdlparse.sources["pip"])
+        [item] = tm.plan_install(["hdlparse"], version="1.0.4")  # an explicit version means PyPI
+        self.assertEqual(item.command[-1], "hdlparse==1.0.4")
+
     def test_update_never_leaves_supported_range(self):
         tm = make_manager([KICAD_26], system="windows", binaries={"kicad-cli": "k", **WINGET},
                           responses={("k",): Result(0, "9.0.3"), **WINGET_SHOW_10})

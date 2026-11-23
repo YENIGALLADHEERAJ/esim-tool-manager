@@ -204,12 +204,13 @@
     },
     {
       "name": "hdlparse",
-      "description": "Verilog/VHDL parser used by NgVeri",
+      "description": "Verilog/VHDL parser used by NgVeri. eSim installs the maintained pyhdlparser fork from GitHub: PyPI's hdlparse 1.0.4 no longer builds (use_2to3)",
       "category": "python",
       "kind": "python",
       "required": false,
       "version_spec": "",
       "packages": {"pip": "hdlparse"},
+      "sources": {"pip": "https://github.com/hdl/pyhdlparser/tarball/e1153ace8ca1e25f9fb53350c41058ef8eb8dacf"},
       "depends_on": []
     },
     {

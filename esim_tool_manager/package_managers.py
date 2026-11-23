@@ -265,8 +265,10 @@ class Pip(PackageManager):
     def available(self) -> bool:
         return self.runner.run([self.python, "-m", "pip", "--version"], timeout=60).ok
 
-    def install_cmd(self, package, version=None, spec=None):
-        if version:
+    def install_cmd(self, package, version=None, spec=None, source=None):
+        if source:
+            target = source  # a pinned URL / VCS requirement overrides the PyPI name
+        elif version:
             target = f"{package}=={version}"
         else:
             target = package + to_pip_spec(spec) if spec else package
