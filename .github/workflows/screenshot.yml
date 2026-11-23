@@ -1,0 +1,52 @@
+name: GUI screenshot
+
+# Produces docs/gui.png honestly: on a real Ubuntu machine the tool manager installs
+# EVERY tool for the eSim 2.6 profile, the job fails unless every row is "ok", and
+# only then is the GUI screenshotted on a virtual display. Run it by hand:
+#   gh workflow run screenshot.yml
+on:
+  workflow_dispatch:
+
+jobs:
+  screenshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Virtual display, window manager, screenshot tool, Tk
+        run: sudo apt-get update && sudo apt-get install -y xvfb openbox scrot python3-tk
+
+      - name: Python environment for eSim's pip packages (like eSim's ~/.esim/env)
+        run: |
+          python3 -m venv --system-site-packages "$HOME/esim-venv"
+          python3 -m esim_tool_manager config set profile esim-2.6
+          python3 -m esim_tool_manager config set python "$HOME/esim-venv/bin/python"
+
+      - name: Install every tool of the eSim 2.6 profile with the tool manager itself
+        run: python3 -m esim_tool_manager install --missing --optional --yes
+
+      - name: Every row must be green (fails otherwise, so the picture cannot lie)
+        run: |
+          python3 -m esim_tool_manager list
+          python3 -m esim_tool_manager list --json | python3 .github/scripts/assert_tools.py
+
+      - name: Screenshot the GUI
+        run: |
+          mkdir -p shots
+          Xvfb :99 -screen 0 1180x760x24 &
+          export DISPLAY=:99
+          sleep 3
+          openbox &
+          sleep 2
+          python3 -m esim_tool_manager gui &
+          sleep 40   # window opens, then the tools are detected on a worker thread
+          scrot -u shots/gui-window.png || true
+          scrot shots/gui-screen.png
+          kill %1 %2 %3 2>/dev/null || true
+          ls -l shots
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gui-screenshot
+          path: shots/
