@@ -1,10 +1,12 @@
 import contextlib
 import io
 import os
+import shutil
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from esim_tool_manager import cli, report
 from esim_tool_manager.config import Config
@@ -79,6 +81,89 @@ class GuiSmokeTest(unittest.TestCase):
                     os.environ.pop("ESIM_TM_HOME", None)
                 else:
                     os.environ["ESIM_TM_HOME"] = old
+
+
+class GuiActionTest(unittest.TestCase):
+    """Drives the real window's buttons in dry-run mode, with dialogs answered automatically."""
+
+    def setUp(self):
+        try:
+            import tkinter as tk
+            self.root = tk.Tk()
+        except Exception as exc:
+            self.skipTest(f"no GUI available: {exc}")
+        self.root.withdraw()
+        self.home = Path(tempfile.mkdtemp(prefix="esim-gui-"))
+        patcher = mock.patch.dict(os.environ, {"ESIM_TM_HOME": str(self.home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        from esim_tool_manager import gui
+        self.gui = gui
+        self.dialogs = mock.patch.multiple(gui.messagebox, askyesno=mock.DEFAULT, showinfo=mock.DEFAULT,
+                                           showwarning=mock.DEFAULT, showerror=mock.DEFAULT)
+        self.boxes = self.dialogs.start()
+        self.boxes["askyesno"].return_value = True
+        self.app = gui.App(self.root, Config(self.home))
+        self.app.dry_var.set(True)
+        self.app._on_dry_run()
+        self.pump()
+
+    def tearDown(self):
+        self.dialogs.stop()
+        self.app.close()
+        shutil.rmtree(self.home, True)
+
+    def pump(self, timeout=90):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            self.root.update()
+            if not self.app.busy and self.app.events.empty():
+                self.root.update()
+                if not self.app.busy:
+                    return
+            time.sleep(0.05)
+        self.fail("GUI action did not finish")
+
+    def log_text(self):
+        return self.app.log.get("1.0", "end")
+
+    def test_install_selected_runs_plan_in_dry_run(self):
+        self.app.tree.selection_set("PyQt5")
+        self.app.install_selected()
+        self.pump()
+        self.pump()  # confirmation, then execution
+        self.boxes["askyesno"].assert_called()
+        self.assertIn("Dry run", self.boxes["askyesno"].call_args[0][1])
+        self.assertIn("PyQt5", self.log_text())
+
+    def test_install_without_selection_explains(self):
+        self.app.tree.selection_set(())
+        self.app.install_selected()
+        self.boxes["showinfo"].assert_called_once()
+
+    def test_doctor_env_and_details(self):
+        self.app.doctor()
+        self.pump()
+        self.assertIn("eSim: not installed", self.log_text())
+        self.boxes["askyesno"].return_value = False  # don't make PATH permanent
+        self.app.setup_env()
+        self.pump()
+        self.assertTrue((self.home / "esim-env.sh").exists())
+        self.app.tree.selection_set("ngspice")
+        self.app._show_details()
+        self.assertIn("ngspice", self.boxes["showinfo"].call_args[0][0])
+
+    def test_profile_switch_and_report(self):
+        self.app.profile_var.set("esim-2.6")
+        self.app._on_profile()
+        self.pump()
+        self.assertEqual(self.app.tm.profile_name, "esim-2.6")
+        self.assertIn("PyQt6", self.app.tree.get_children())
+        out = self.home / "r.md"
+        with mock.patch.object(self.gui.filedialog, "asksaveasfilename", return_value=str(out)):
+            self.app.save_report()
+            self.pump()
+        self.assertIn("## eSim installation", out.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

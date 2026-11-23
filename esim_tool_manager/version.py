@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import operator
 import re
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 Version = Tuple[int, ...]
 
@@ -59,52 +59,60 @@ def compare(a: str, b: str) -> int:
     return (va > vb) - (va < vb)
 
 
-def validate_spec(spec: Optional[str]) -> None:
-    """Raise ``ValueError`` if ``spec`` is not a valid version spec."""
-    for clause in _clauses(spec):
-        match = _CLAUSE.match(clause)
-        if not match:
-            raise ValueError(f"invalid version clause {clause!r}")
-        op, target = match.group(1) or "==", match.group(2)
-        if target.endswith(".*") and op not in ("==", "!="):
-            raise ValueError(f"wildcard only allowed with == or != in {clause!r}")
+def _parse_clause(clause: str) -> Tuple[str, str]:
+    """Split one clause into (operator, target); a bare version means ``==``."""
+    match = _CLAUSE.match(clause)
+    if not match:
+        raise ValueError(f"invalid version clause {clause!r}")
+    op, target = match.group(1) or "==", match.group(2)
+    if target.endswith(".*") and op not in ("==", "!="):
+        raise ValueError(f"wildcard only allowed with == or != in {clause!r}")
+    return op, target
 
 
-def _clauses(spec: Optional[str]):
+def _clauses(spec: Optional[str]) -> List[Tuple[str, str]]:
+    """Parsed clauses of ``spec``; raises ``ValueError`` on any invalid one."""
     if not spec or spec.strip() in ("", "*"):
         return []
-    return [c.strip() for c in spec.split(",") if c.strip()]
+    return [_parse_clause(c.strip()) for c in spec.split(",") if c.strip()]
+
+
+def _version(text: str) -> Version:
+    parsed = parse_version(text)
+    if parsed is None:  # unreachable for text that matched _CLAUSE
+        raise ValueError(f"not a version: {text!r}")
+    return parsed
+
+
+def validate_spec(spec: Optional[str]) -> None:
+    """Raise ``ValueError`` if ``spec`` is not a valid version spec."""
+    _clauses(spec)
 
 
 def to_pip_spec(spec: Optional[str]) -> str:
     """Render a spec in pip's requirement syntax (bare versions become ``==``)."""
-    validate_spec(spec)
-    return ",".join(c if _CLAUSE.match(c).group(1) else f"=={c}" for c in _clauses(spec))
+    return ",".join(op + target for op, target in _clauses(spec))
 
 
 def has_upper_bound(spec: Optional[str]) -> bool:
     """True when ``spec`` rules out newer versions (``<``, ``<=``, ``==``)."""
-    validate_spec(spec)
-    return any((_CLAUSE.match(c).group(1) or "==") in ("<", "<=", "==") for c in _clauses(spec))
+    return any(op in ("<", "<=", "==") for op, _ in _clauses(spec))
 
 
 def satisfies(version: Optional[str], spec: Optional[str]) -> bool:
     """True when ``version`` meets every clause of ``spec``."""
-    validate_spec(spec)
+    clauses = _clauses(spec)  # validate even when the version is unknown
     current = parse_version(version)
     if current is None:
         return False
-    for clause in _clauses(spec):
-        match = _CLAUSE.match(clause)
-        op, target = match.group(1) or "==", match.group(2)
+    for op, target in clauses:
         if target.endswith(".*"):
-            prefix = parse_version(target[:-2])
+            prefix = _version(target[:-2])
             padded = (current + (0,) * len(prefix))[: len(prefix)]
-            hit = padded == prefix
-            if hit != (op == "=="):
+            if (padded == prefix) != (op == "=="):
                 return False
             continue
-        left, right = _pad(current, parse_version(target))
+        left, right = _pad(current, _version(target))
         if not _OPS[op](left, right):
             return False
     return True

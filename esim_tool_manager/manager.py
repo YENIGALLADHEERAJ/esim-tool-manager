@@ -19,7 +19,7 @@ from .actionlog import ActionLog
 from .config import AUTO_PROFILE, DEFAULT_PROFILE, Config
 from .detector import Detector, ToolStatus
 from .package_managers import MANAGERS, PackageManager, Pip
-from .registry import Registry, Tool, available_profiles
+from .registry import Registry, RegistryError, Tool, available_profiles
 from .runner import Runner, format_command
 from .version import compare, has_upper_bound, parse_version, satisfies
 
@@ -148,19 +148,70 @@ class ToolManager:
                 self._managers[name] = cls(self.runner, self.which)
         return self._managers[name]
 
+    def pip(self) -> Pip:
+        """The pip adapter, bound to the interpreter eSim's packages live in."""
+        manager = self.package_manager("pip")
+        assert isinstance(manager, Pip)
+        return manager
+
+    @staticmethod
+    def _package(tool: Tool, mgr: PackageManager) -> str:
+        """Package name of ``tool`` for ``mgr`` (callers only pass managers that have one)."""
+        package = tool.package_for(mgr.name)
+        if package is None:
+            raise RegistryError(f"{tool.name} has no {mgr.name} package")
+        return package
+
     def is_available(self, name: str) -> bool:
         if name not in self._available:
             self._available[name] = self.package_manager(name).available()
         return self._available[name]
 
     def _candidate_managers(self, tool: Tool) -> List[str]:
-        return ["pip"] if tool.kind == "python" else self.config.managers_for(self.platform.system)
+        os_managers = self.config.managers_for(self.platform.system)
+        return ["pip"] + os_managers if tool.kind == "python" else os_managers
+
+    def pip_blocked(self) -> bool:
+        """pip cannot install here: it is missing, or the interpreter is PEP 668 managed."""
+        return not self.is_available("pip") or self.pip().externally_managed()
 
     def manager_for(self, tool: Tool) -> Optional[PackageManager]:
-        for name in self._candidate_managers(tool):
+        """The package manager that installs and upgrades ``tool``.
+
+        Python packages go through pip, unless pip cannot install into the
+        target interpreter (PEP 668 "externally managed" system Python, or no
+        pip at all). Then they come from the OS packages, exactly as eSim's own
+        installer does on Ubuntu (python3-pyqt6, python3-numpy, ...).
+        """
+        if tool.kind == "python":
+            if tool.package_for("pip") and not self.pip_blocked():
+                return self.package_manager("pip")
+            names = self.config.managers_for(self.platform.system)
+        else:
+            names = self._candidate_managers(tool)
+        for name in names:
             if name in MANAGERS and tool.package_for(name) and self.is_available(name):
                 return self.package_manager(name)
         return None
+
+    def detect_manager_for(self, tool: Tool) -> Optional[PackageManager]:
+        """Where to read the installed version from.
+
+        Python packages are always read through the interpreter itself
+        (importlib.metadata), which sees pip and apt installs alike and needs no pip.
+        """
+        if tool.kind == "python":
+            return self.package_manager("pip") if tool.package_for("pip") else None
+        return self.manager_for(tool)
+
+    def _python_hint(self, tool: Tool) -> str:
+        python = self.pip().python
+        if self.is_available("pip"):
+            reason = f"{python} is externally managed (PEP 668), so pip may not install into it"
+        else:
+            reason = f"pip is not installed for {python}"
+        return (f"{reason}, and no OS package provides {tool.name}. Use a virtualenv: "
+                f"python3 -m venv ~/esim-venv && esim-tm config set python ~/esim-venv/bin/python")
 
     def available_managers(self) -> List[str]:
         return [name for name in MANAGERS if self.is_available(name)]
@@ -172,6 +223,10 @@ class ToolManager:
             return [t for t in self.registry.tools.values() if t.applies_to(self.platform.system)]
         return [self.registry.get(n) for n in names]
 
+    @property
+    def profile_name(self) -> str:
+        return self.registry.profile.name if self.registry.profile else "none"
+
     def unsupported_reason(self) -> Optional[str]:
         """Why the active profile does not support this OS release, if it doesn't."""
         profile = self.registry.profile
@@ -180,7 +235,7 @@ class ToolManager:
         return profile.unsupported_reason(self.platform.distro_id, self.platform.distro_version)
 
     def status(self, tool: Tool) -> ToolStatus:
-        return self.detector.status(tool, self.manager_for(tool))
+        return self.detector.status(tool, self.detect_manager_for(tool))
 
     def statuses(self, names: Optional[Iterable[str]] = None) -> List[ToolStatus]:
         return self._status_all(self.tools(names))
@@ -229,6 +284,8 @@ class ToolManager:
     def _fix_hint(self, tool: Tool) -> str:
         if self.manager_for(tool):
             return f"esim-tm install {tool.name}"
+        if tool.kind == "python":
+            return self._python_hint(tool)
         if tool.manual_url:
             return f"no supported package manager here; install manually: {tool.manual_url}"
         return "no supported package manager here; install manually"
@@ -245,7 +302,8 @@ class ToolManager:
             is_requested = name in requested
             st = found[name]
             target = (version if is_requested and version else None) or self.config.pins.get(name)
-            if st.state == "ok" and not force and (not target or compare(st.version, target) == 0):
+            at_target = not target or (st.version is not None and compare(st.version, target) == 0)
+            if st.state == "ok" and not force and at_target:
                 plan.append(PlanItem(name, "skip", f"already installed ({st.version})", requested=is_requested))
                 continue
             if st.state == "unknown-version" and not force and not target:
@@ -257,10 +315,10 @@ class ToolManager:
     def plan_update(self, names: Optional[Iterable[str]] = None) -> List[PlanItem]:
         plan = []
         for info in self.check_updates(names):
-            if info.update_available:
+            if info.update_available and info.manager:
                 tool = self.registry.get(info.tool)
                 mgr = self.package_manager(info.manager)
-                pkg = tool.package_for(mgr.name)
+                pkg = self._package(tool, mgr)
                 plan.append(PlanItem(tool.name, "upgrade", f"{info.installed} -> {info.latest}",
                                      mgr.name, pkg, info.latest, mgr.upgrade_cmd(pkg)))
             else:
@@ -270,6 +328,8 @@ class ToolManager:
     def _plan_change(self, tool: Tool, st: ToolStatus, action: str,
                      version: Optional[str], requested: bool) -> PlanItem:
         mgr = self.manager_for(tool)
+        if mgr is None and tool.kind == "python":
+            return PlanItem(tool.name, "blocked", self._python_hint(tool), requested=requested)
         if mgr is None:
             hint = f"install manually: {tool.manual_url}" if tool.manual_url else "install manually"
             return PlanItem(tool.name, "manual", f"no supported package manager on this system; {hint}",
@@ -278,7 +338,7 @@ class ToolManager:
             return PlanItem(tool.name, "blocked",
                             f"{mgr.name} needs an Administrator terminal; re-run elevated",
                             mgr.name, requested=requested)
-        pkg = tool.package_for(mgr.name)
+        pkg = self._package(tool, mgr)
         reason = "missing" if st.state == "missing" else (st.note or st.state)
         spec = st.spec
         if isinstance(mgr, Pip):
@@ -387,11 +447,11 @@ class ToolManager:
     def _update_info(self, tool: Tool, st: ToolStatus) -> UpdateInfo:
         mgr = self.manager_for(tool)
         if not st.installed:
-            return UpdateInfo(tool.name, None, None, mgr and mgr.name, False, "not installed")
+            return UpdateInfo(tool.name, None, None, mgr.name if mgr else None, False, "not installed")
         if mgr is None:
             return UpdateInfo(tool.name, st.version, None, None, False,
                               "no supported package manager to query")
-        latest = mgr.latest_version(tool.package_for(mgr.name))
+        latest = mgr.latest_version(self._package(tool, mgr))
         pinned = self.config.pins.get(tool.name)
         available = bool(
             latest and st.version and parse_version(latest) and compare(latest, st.version) > 0

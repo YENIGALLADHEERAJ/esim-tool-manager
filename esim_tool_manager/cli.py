@@ -102,7 +102,7 @@ def cmd_doctor(tm: ToolManager, args) -> int:
     print(f"System          : {p.describe()}{'  [admin]' if p.is_admin else ''}")
     unsupported = tm.unsupported_reason()
     if unsupported:
-        print("  " + paint(f"WARNING: {profile.name} does not support this OS release: {unsupported}",
+        print("  " + paint(f"WARNING: {tm.profile_name} does not support this OS release: {unsupported}",
                            "failed"))
     print(f"Python          : {p.python}")
     if tm.package_python():

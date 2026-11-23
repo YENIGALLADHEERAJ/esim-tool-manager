@@ -14,18 +14,23 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Dict, Iterable, List
+from typing import Dict, Iterable, List, Optional, TypedDict
 
 from .detector import ToolStatus
 
 MARKER = "# added by esim-tool-manager"
 
 
+class EnvSpec(TypedDict):
+    dirs: List[str]          # tool directories to put on PATH, in order
+    vars: Dict[str, str]     # ESIM_<TOOL> -> path of the binary
+
+
 def env_var_name(tool: str) -> str:
     return "ESIM_" + re.sub(r"[^A-Za-z0-9]", "_", tool).upper().replace("__", "_").strip("_")
 
 
-def collect(statuses: Iterable[ToolStatus]) -> Dict[str, object]:
+def collect(statuses: Iterable[ToolStatus]) -> EnvSpec:
     dirs: List[str] = []
     variables: Dict[str, str] = {}
     for st in statuses:
@@ -35,16 +40,16 @@ def collect(statuses: Iterable[ToolStatus]) -> Dict[str, object]:
         if directory not in dirs:
             dirs.append(directory)
         variables[env_var_name(st.name)] = st.path
-    return {"dirs": dirs, "vars": variables}
+    return EnvSpec(dirs=dirs, vars=variables)
 
 
-def missing_from_path(dirs: Iterable[str], current_path: str = None) -> List[str]:
+def missing_from_path(dirs: Iterable[str], current_path: Optional[str] = None) -> List[str]:
     current = current_path if current_path is not None else os.environ.get("PATH", "")
     entries = {os.path.normcase(os.path.normpath(p)) for p in current.split(os.pathsep) if p}
     return [d for d in dirs if os.path.normcase(os.path.normpath(d)) not in entries]
 
 
-def render_sh(env: Dict[str, object]) -> str:
+def render_sh(env: EnvSpec) -> str:
     lines = ["#!/bin/sh", MARKER, ""]
     if env["dirs"]:
         joined = ":".join(env["dirs"])
@@ -54,7 +59,7 @@ def render_sh(env: Dict[str, object]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_ps1(env: Dict[str, object]) -> str:
+def render_ps1(env: EnvSpec) -> str:
     lines = [MARKER, ""]
     if env["dirs"]:
         joined = ";".join(env["dirs"])
@@ -64,7 +69,7 @@ def render_ps1(env: Dict[str, object]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_scripts(home: Path, env: Dict[str, object]) -> Dict[str, Path]:
+def write_scripts(home: Path, env: EnvSpec) -> Dict[str, Path]:
     home.mkdir(parents=True, exist_ok=True)
     paths = {"sh": home / "esim-env.sh", "ps1": home / "esim-env.ps1"}
     paths["sh"].write_text(render_sh(env), encoding="utf-8", newline="\n")
@@ -72,7 +77,7 @@ def write_scripts(home: Path, env: Dict[str, object]) -> Dict[str, Path]:
     return paths
 
 
-def persist(system: str, home: Path, env: Dict[str, object], dry_run: bool = False) -> List[str]:
+def persist(system: str, home: Path, env: EnvSpec, dry_run: bool = False) -> List[str]:
     """Make the environment permanent. Returns a list of human-readable changes."""
     if system == "windows":
         return _persist_windows(env["dirs"], dry_run)

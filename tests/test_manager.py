@@ -217,6 +217,50 @@ class HardeningTests(unittest.TestCase):
         listings = [c for c in tm.runner.history if c[:2] == ["py", "-c"]]
         self.assertEqual(len(listings), 1)
 
+    def _python_tools(self, pep668, pip_ok=True):
+        from esim_tool_manager.package_managers import Pip
+        tools = [{"name": "numpy", "kind": "python", "required": True,
+                  "packages": {"pip": "numpy", "apt": "python3-numpy"}},
+                 {"name": "volare", "kind": "python", "packages": {"pip": "volare"}}]
+        responses = {("py", "-c", Pip._PEP668_CODE): Result(0, "1\n" if pep668 else "0\n"),
+                     ("py", "-c"): Result(0, "{}")}
+        if pip_ok:
+            responses[("py", "-m", "pip", "--version")] = Result(0, "pip 25")
+        return make_manager(tools, binaries=APT, responses=responses, config_data={"python": "py"})
+
+    def test_pep668_python_installs_through_apt(self):
+        """Ubuntu 23.04+: pip refuses the system Python, so use eSim's way (apt python3-*)."""
+        tm = self._python_tools(pep668=True)
+        [numpy] = tm.plan_install(["numpy"])
+        self.assertEqual(numpy.manager, "apt")
+        self.assertEqual(FakeRunner.core(numpy.command), ["apt-get", "install", "-y", "python3-numpy"])
+
+    def test_pep668_without_os_package_suggests_virtualenv(self):
+        tm = self._python_tools(pep668=True)
+        [volare] = tm.plan_install(["volare"])
+        self.assertEqual(volare.action, "blocked")
+        self.assertIn("externally managed (PEP 668)", volare.reason)
+        self.assertIn("config set python", volare.reason)
+        self.assertIn("config set python", tm.dependency_report(["volare"])["problems"][0]["fix"])
+
+    def test_missing_pip_also_falls_back_to_apt(self):
+        tm = self._python_tools(pep668=False, pip_ok=False)
+        [numpy] = tm.plan_install(["numpy"])
+        self.assertEqual(numpy.manager, "apt")
+        [volare] = tm.plan_install(["volare"])
+        self.assertIn("pip is not installed", volare.reason)
+
+    def test_normal_python_still_uses_pip(self):
+        tm = self._python_tools(pep668=False)
+        [numpy] = tm.plan_install(["numpy"])
+        self.assertEqual((numpy.manager, numpy.command[-1]), ("pip", "numpy"))
+
+    def test_python_packages_detected_without_pip(self):
+        """Detection reads importlib.metadata directly, so apt-installed numpy counts."""
+        tm = self._python_tools(pep668=True, pip_ok=False)
+        tm.runner.responses[("py", "-c")] = Result(0, json.dumps({"numpy": "2.2.4"}))
+        self.assertEqual(tm.status(tm.registry.get("numpy")).version, "2.2.4")
+
     def test_parallel_detection_keeps_order(self):
         tools = [{"name": f"t{i}", "executables": [f"t{i}"]} for i in range(12)]
         tm = make_manager(tools)

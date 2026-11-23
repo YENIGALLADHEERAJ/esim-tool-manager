@@ -27,5 +27,18 @@ target-version = "py38"
 [tool.ruff.lint]
 select = ["E", "F", "W", "B"]
 
+[tool.mypy]
+files = ["esim_tool_manager"]
+ignore_missing_imports = true
+warn_unused_ignores = true
+
+[tool.coverage.run]
+source = ["esim_tool_manager"]
+omit = ["esim_tool_manager/__main__.py"]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = false
+
 [tool.setuptools.package-data]
 esim_tool_manager = ["data/*.json", "data/profiles/*.json"]

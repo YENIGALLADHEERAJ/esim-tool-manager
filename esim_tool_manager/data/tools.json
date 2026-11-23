@@ -139,7 +139,7 @@
       "kind": "python",
       "required": false,
       "version_spec": ">=5.9",
-      "packages": {"pip": "PyQt5"},
+      "packages": {"pip": "PyQt5", "apt": "python3-pyqt5"},
       "depends_on": []
     },
     {
@@ -149,7 +149,7 @@
       "kind": "python",
       "required": false,
       "version_spec": ">=6.5",
-      "packages": {"pip": "PyQt6"},
+      "packages": {"pip": "PyQt6", "apt": "python3-pyqt6"},
       "depends_on": []
     },
     {
@@ -159,7 +159,7 @@
       "kind": "python",
       "required": false,
       "version_spec": ">=2.14",
-      "packages": {"pip": "PyQt6-QScintilla"},
+      "packages": {"pip": "PyQt6-QScintilla", "apt": "python3-pyqt6.qsci"},
       "depends_on": ["PyQt6"]
     },
     {
@@ -169,7 +169,7 @@
       "kind": "python",
       "required": true,
       "version_spec": ">=3.1",
-      "packages": {"pip": "matplotlib"},
+      "packages": {"pip": "matplotlib", "apt": "python3-matplotlib"},
       "depends_on": ["numpy"]
     },
     {
@@ -179,7 +179,7 @@
       "kind": "python",
       "required": true,
       "version_spec": ">=1.19",
-      "packages": {"pip": "numpy"},
+      "packages": {"pip": "numpy", "apt": "python3-numpy"},
       "depends_on": []
     },
     {
@@ -189,7 +189,7 @@
       "kind": "python",
       "required": true,
       "version_spec": "",
-      "packages": {"pip": "psutil"},
+      "packages": {"pip": "psutil", "apt": "python3-psutil"},
       "depends_on": []
     },
     {
@@ -199,7 +199,7 @@
       "kind": "python",
       "required": true,
       "version_spec": ">=3.0",
-      "packages": {"pip": "watchdog"},
+      "packages": {"pip": "watchdog", "apt": "python3-watchdog"},
       "depends_on": []
     },
     {

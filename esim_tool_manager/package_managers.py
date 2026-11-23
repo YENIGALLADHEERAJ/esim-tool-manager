@@ -229,11 +229,29 @@ class Pip(PackageManager):
         "print(json.dumps({(d.metadata['Name'] or ''): d.version for d in m.distributions()}))\n"
     )
 
+    # PEP 668: a distribution's own Python (Ubuntu 23.04+, Debian 12+, Fedora...)
+    # carries an EXTERNALLY-MANAGED marker and pip refuses to install into it.
+    # A virtualenv shares the base stdlib (and so the marker) but is exempt, which
+    # is why pip itself also checks sys.prefix == sys.base_prefix.
+    _PEP668_CODE = (
+        "import os, sys, sysconfig\n"
+        "marker = os.path.join(sysconfig.get_path('stdlib'), 'EXTERNALLY-MANAGED')\n"
+        "print(int(sys.prefix == sys.base_prefix and os.path.exists(marker)))\n"
+    )
+
     def __init__(self, runner: Runner, which: Which = shutil.which, python: Optional[str] = None):
         super().__init__(runner, which)
         self.python = python or sys.executable
         self._installed: Optional[Dict[str, str]] = None
+        self._managed: Optional[bool] = None
         self._lock = threading.Lock()
+
+    def externally_managed(self) -> bool:
+        """True when pip must not install into this interpreter (PEP 668)."""
+        with self._lock:
+            if self._managed is None:
+                self._managed = self._query([self.python, "-c", self._PEP668_CODE], timeout=60).strip() == "1"
+            return self._managed
 
     @staticmethod
     def normalize(name: str) -> str:

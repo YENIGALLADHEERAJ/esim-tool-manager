@@ -17,10 +17,11 @@ import sys
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from . import __version__, envsetup, report
 from .config import AUTO_PROFILE, Config
+from .detector import ToolStatus
 from .manager import ToolManager
 from .registry import available_profiles
 from .runner import Runner
@@ -49,9 +50,10 @@ class App:
         self.config = config or Config()
         self.events: "queue.Queue[tuple]" = queue.Queue()
         self.busy = False
-        self.statuses = {}
-        self.latest = {}
+        self.statuses: Dict[str, ToolStatus] = {}
+        self.latest: Dict[str, str] = {}
         self.buttons: List[ttk.Button] = []
+        self._worker: Optional[threading.Thread] = None
 
         root.title(f"eSim Tool Manager {__version__}")
         root.geometry("1120x680")
@@ -60,7 +62,7 @@ class App:
         self._rebuild_manager()
         self.write("Select tools and press Install, or use Install missing. Double-click a row for "
                    "details. Tick Dry run to preview commands without changing anything.")
-        self.root.after(100, self._drain)
+        self._timer = self.root.after(100, self._drain)
         self.refresh()
 
     # ------------------------------------------------------------------ layout
@@ -132,15 +134,31 @@ class App:
         old = getattr(self, "tm", None)
         if old is not None:
             old.log.close()
-        runner = Runner(dry_run=self.dry_var.get(), echo=self._emit_log, on_output=self._emit_log)
+        # The callback holds only the queue, never the window: worker threads
+        # must not keep Tk objects alive (see close()).
+        events = self.events
+
+        def emit(text: str) -> None:
+            events.put(("log", text))  # safe from any thread
+
+        runner = Runner(dry_run=self.dry_var.get(), echo=emit, on_output=emit)
         self.tm = ToolManager(config=self.config, runner=runner)
 
     def close(self) -> None:
+        """Shut down cleanly: Tk objects may only be destroyed on the main thread.
+
+        A worker still running holds references to this window; if it dropped
+        the last one, Tk would be torn down from that thread and Python aborts
+        ("Tcl_AsyncDelete: async handler deleted by the wrong thread"). So wait
+        for it first.
+        """
+        self.root.after_cancel(self._timer)  # stop polling before the window goes away
+        if self._worker is not None and self._worker.is_alive():
+            self.status.configure(text="Finishing the current action…")
+            self._worker.join()
+        self._worker = None
         self.tm.log.close()
         self.root.destroy()
-
-    def _emit_log(self, text: str) -> None:
-        self.events.put(("log", text))  # safe from any thread
 
     def write(self, text: str) -> None:
         self.log.configure(state="normal")
@@ -165,7 +183,7 @@ class App:
                     messagebox.showerror("eSim Tool Manager", str(payload[0]))
         except queue.Empty:
             pass
-        self.root.after(100, self._drain)
+        self._timer = self.root.after(100, self._drain)
 
     def _set_busy(self, busy: bool, label: str = "Ready") -> None:
         self.busy = busy
@@ -180,13 +198,16 @@ class App:
             return
         self._set_busy(True, label + "…")
 
-        def worker():
-            try:
-                self.events.put(("done", then, work()))
-            except Exception as exc:  # surfaced in the UI, never swallowed
-                self.events.put(("error", exc))
+        events = self.events
 
-        threading.Thread(target=worker, daemon=True).start()
+        def worker() -> None:
+            try:
+                events.put(("done", then, work()))
+            except Exception as exc:  # surfaced in the UI, never swallowed
+                events.put(("error", exc))
+
+        self._worker = threading.Thread(target=worker, daemon=True)
+        self._worker.start()
 
     # ---------------------------------------------------------------- actions
     def refresh(self) -> None:
@@ -215,7 +236,7 @@ class App:
                                        else f"{missing} required tool(s) need attention"))
         unsupported = self.tm.unsupported_reason()
         if unsupported:
-            self.write(f"WARNING: {self.tm.registry.profile.name} does not support this OS: {unsupported}")
+            self.write(f"WARNING: {self.tm.profile_name} does not support this OS: {unsupported}")
 
     def selected(self) -> List[str]:
         return list(self.tree.selection())

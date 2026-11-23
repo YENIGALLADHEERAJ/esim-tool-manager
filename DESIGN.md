@@ -93,6 +93,7 @@ flowchart TD
 | `envsetup.py` | Generates `esim-env.sh` / `esim-env.ps1`; persists `PATH` (user scope only) | `collect`, `write_scripts`, `persist` |
 | `actionlog.py` | Rotating text log + JSON-lines action history | `ActionLog.record`, `ActionLog.tail` |
 | `platform_info.py` | OS, distro, architecture, admin rights | `detect`, `PlatformInfo` |
+| `esimcheck.py` | Health of the eSim installation itself: `~/.esim/config.ini` (parsed with `configparser` and `%(eSim_HOME)s` interpolation, as eSim does), `workspace.txt`, the `~/.esim/env` virtualenv, `~/.nghdl/config.ini` with its co-simulation paths; maps eSim's `VERSION` to a profile | `inspect`, `EsimInstall`, `Check`, `profile_for_version` |
 | `runner.py` | Runs commands: captured for queries, streamed line by line for installs (keeping the last lines for error messages); dry-run; timeouts | `Runner`, `Result` |
 | `report.py` | Markdown environment report: system, profile, every tool, problems, pins, recent actions | `build` |
 | `cli.py` | Command-line interface | `main`, one `cmd_*` per command |
@@ -224,6 +225,34 @@ Detection mostly waits on subprocesses (`kicad-cli --version`, `winget list`, `p
 
 The GUI runs every action on a worker thread. Results and streamed output return to the Tk main loop through a `queue.Queue` polled every 100 ms, because Tk widgets must only be touched from the main thread. Buttons are disabled while work is running.
 
+Tk objects must also be *destroyed* on the main thread. The GUI tests caught a crash ("Tcl_AsyncDelete: async handler deleted by the wrong thread"): a worker finishing just as the window closed dropped the last reference to it, so Tk was torn down from the worker. Two rules prevent it: the runner's output callbacks hold only the queue, never the window, and `close()` cancels the polling timer and joins the running worker before destroying the window.
+
+### Checking eSim itself (`esim`) and the `auto` profile
+
+Installing eSim's dependencies is only half the story; users also break eSim by moving its folder or losing a library. `esimcheck.inspect` reads the files eSim reads, using eSim's own conventions (taken from `src/configuration/paths.py`, `Appconfig.py`, `install-eSim.sh` and `install-nghdl.sh` in FOSSEE/eSim):
+
+| File | Checked |
+|---|---|
+| `~/.esim/config.ini` | `[eSim]` exists; `eSim_HOME` is a folder; `VERSION` and `KicadLib` exist (fail), `LICENSE`, `IMAGES`, `MODELICA_MAP_JSON` exist (warn) |
+| `~/.esim/env` | eSim's virtualenv has an interpreter; Python packages are then checked and installed there |
+| `~/.esim/workspace.txt` | format `"<0|2> <path>"`, folder exists and is writable |
+| `~/.nghdl/config.ini` | NGHDL home, digital models, release, source; `[COSIM]` iverilog and vvp for d_cosim |
+
+Each finding is `ok`, `info`, `warn` or `fail`, with a fix. "eSim not installed" is only a warning, because installing the dependencies comes first.
+
+The default profile is `auto`: `ToolManager` reads eSim's `VERSION` (`2.6` → `esim-2.6`) before loading the registry, falling back to `esim-2.5` when eSim is not installed. When the user pins a profile that doesn't match the installed eSim, `esim` and `doctor` warn and suggest `config set profile auto`.
+
+**Found by testing against real eSim.** The first CI run on a real eSim 2.6 install reported `watchdog` missing although eSim had installed it: eSim 2.6's installer puts its pip packages in `~/.esim/env` (created with `--system-site-packages`). The pip adapter now uses, in order, the `python` setting, eSim's virtualenv, then the tool's own interpreter.
+
+### Python packages on an externally managed Python (PEP 668)
+
+Ubuntu 23.04+ and Debian 12+ mark their system Python with an `EXTERNALLY-MANAGED` file, and pip refuses to install into it. A naive tool fails with pip's error on exactly the platform eSim targets. Python tools therefore have two roles:
+
+* **Detection** always reads `importlib.metadata` through the target interpreter itself, in one process. It sees pip and apt installs alike and needs no pip.
+* **Installing** uses pip, unless pip is missing or the interpreter is externally managed (the same test pip uses: the marker exists *and* `sys.prefix == sys.base_prefix`, so virtualenvs are exempt). Then the OS package is used: `python3-numpy`, `python3-pyqt6`, `python3-pyqt6.qsci`, … These are the packages eSim's own installer takes from apt. A package with no OS equivalent (e.g. `volare`) is planned as `blocked`, with the exact commands to create a virtualenv and point the tool at it.
+
+A CI job runs this on the runner's own Ubuntu Python (not `setup-python`), so the PEP 668 path is tested for real.
+
 ### Configuration and environment
 
 * `config pin kicad 8.0.9` changes the effective requirement to `==8.0.9`. It is passed to the package manager (`--version 8.0.9`, `kicad=8.0.9`) and blocks upgrades.
@@ -247,16 +276,18 @@ Every action (install, update, config change, update check) is appended to `logs
 ## 8. Testing strategy
 
 * `runner.py` is the only subprocess boundary, and `Detector` takes `which`, `isfile` and `glob` as parameters. Tests swap in a `FakeRunner` and a fake filesystem, so the **whole stack runs on any OS without installing anything**.
-* **62 unit tests** cover version parsing and specs, dependency ordering and cycle detection, registry overrides, profiles (loading, merging, user profiles, unsupported-OS detection), detection (PATH, config override, package-database fallback, mcode rejection), planning (skips, dependencies, manual, blocked, pins, manager preference, range-aware version choice, Debian version resolution, Homebrew limits), execution (verification, one index refresh, failure propagation, dry-run), live output streaming, concurrency (order preserved, one pip listing), update checks, sudo/pkexec selection, output parsing for apt/winget/choco, config, environment scripts, the report, the CLI, and a GUI smoke test that opens the real window.
+* **103 unit tests** (89% line coverage) cover the CLI end to end, the GUI's buttons (driven in dry-run with dialogs answered automatically), permanent PATH changes on Linux and Windows (with a fake registry), PEP 668 handling, the eSim installation checks (on layouts built exactly as eSim's installers write them), the auto profile, eSim's virtualenv, version parsing and specs, dependency ordering and cycle detection, registry overrides, profiles (loading, merging, user profiles, unsupported-OS detection), detection (PATH, config override, package-database fallback, mcode rejection), planning (skips, dependencies, manual, blocked, pins, manager preference, range-aware version choice, Debian version resolution, Homebrew limits), execution (verification, one index refresh, failure propagation, dry-run), live output streaming, concurrency (order preserved, one pip listing), update checks, sudo/pkexec selection, output parsing for apt/winget/choco, config, environment scripts, the report, the CLI, and a GUI smoke test that opens the real window.
 * **Continuous integration** (GitHub Actions, every push):
 
   | Job | What it proves |
   |---|---|
-  | lint | `ruff` (pyflakes, pycodestyle, bugbear) is clean |
+  | lint + type check | `ruff` (pyflakes, pycodestyle, bugbear) and `mypy` are clean |
   | unit tests × Ubuntu / Windows / macOS | the code is portable; Python 3.12, plus 3.8 (via `uv`) as the oldest supported version |
   | integration-ubuntu | **real** `apt-get` + `pip` installs of ngspice, verilator (with make, g++), iverilog, ghdl-llvm, xterm, PyQt5, numpy, matplotlib, psutil, watchdog, then `list --json` must report every one `ok` with a path, and `doctor` must pass |
   | integration-windows | **real** Chocolatey install of ngspice, detected afterwards; KiCad plan for eSim 2.6 picks 9.x, not winget/choco's 10.x |
   | integration-macos | **real** Homebrew installs of ngspice and verilator, detected afterwards |
+  | integration-ubuntu (system Python) | on Ubuntu's own **externally managed** Python: Python packages are installed through apt and detected; a package without an apt equivalent gets virtualenv advice; the README's `pipx install .` works |
+  | real-esim-install | installs **real eSim 2.6** from FOSSEE/eSim master with eSim's own `install-eSim.sh` (about 10 minutes, builds ngspice through NGHDL); then `esim-tm esim` must pass, `auto` must pick the profile matching eSim's `VERSION`, and `doctor` must find every required tool |
 
   Each integration job publishes the `report` output in the run summary and uploads it as an artifact.
 

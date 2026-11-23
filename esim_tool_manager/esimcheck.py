@@ -64,9 +64,15 @@ class EsimInstall:
         return [c for c in self.checks if c.status in ("warn", "fail")]
 
 
+class _CaseKeepingParser(configparser.ConfigParser):
+    """ConfigParser (BasicInterpolation, like eSim) that keeps "eSim_HOME" / "KicadLib" as written."""
+
+    def optionxform(self, optionstr: str) -> str:
+        return optionstr
+
+
 def _parser(path: Path) -> configparser.ConfigParser:
-    parser = configparser.ConfigParser()  # BasicInterpolation, like eSim
-    parser.optionxform = str  # keep "eSim_HOME" / "KicadLib" case as written
+    parser = _CaseKeepingParser()
     with open(path, encoding="utf-8") as fh:
         parser.read_file(fh)
     return parser

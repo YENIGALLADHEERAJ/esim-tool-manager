@@ -16,6 +16,7 @@ Its requirements are not guesses: they come from eSim's own installer scripts in
 | **eSim release profiles** | `esim-2.5` and `esim-2.6` hold each release's requirements, taken from the official installer scripts. Switch with one setting. |
 | **Installation** | Installs through apt, winget, Chocolatey, Homebrew or pip. Dependencies are installed first, the package index is refreshed once, and every install is verified by detecting the tool again afterwards. |
 | **Version control** | Each tool has a version range (`>=35`, `>=8,<10`, `==8.*`). If the package manager's newest version is outside it (winget's KiCad 10 for eSim 2.6), the profile's recommended version is installed instead. Exact versions can be pinned; on apt, `8.0.8` is resolved to Debian's full `8.0.8+dfsg-1`. |
+| **Checks eSim itself** | `esim-tm esim` reads `~/.esim/config.ini`, the workspace and `~/.nghdl/config.ini` the way eSim does and checks every path (eSim_HOME, KiCad library, NGHDL, Icarus for co-simulation). The default profile `auto` picks 2.5 or 2.6 from the installed eSim's `VERSION`, and Python packages are checked inside eSim's own virtualenv (`~/.esim/env`). |
 | **eSim-specific checks** | Flags a GHDL built with the mcode backend as incompatible (it cannot link the NGHDL server), warns when the OS release is unsupported (eSim 2.6 on Ubuntu 22.04), and finds NGHDL's own ngspice build in `~/nghdl-simulator`. |
 | **Updates** | `outdated` / `update` upgrade tools, but never past the range the eSim release supports and never a pinned tool. |
 | **Dependency checker** | `doctor` prints the dependency tree, what is missing or incompatible, who needs it, and the fix. |
@@ -23,7 +24,7 @@ Its requirements are not guesses: they come from eSim's own installer scripts in
 | **PATH / environment** | `env` writes shell scripts that put every tool on `PATH` and set `ESIM_<TOOL>` variables; `--persist` makes it permanent (user scope only). |
 | **Interfaces** | CLI with tables, colours, `--json` and `--dry-run` on every command; Tkinter GUI with live install output. |
 | **Logging & reports** | Every action is logged; `report` produces a Markdown environment report to attach to bug reports. |
-| **Tested for real** | 62 unit tests, plus GitHub Actions that run real installs on Ubuntu (apt + pip), Windows (Chocolatey) and macOS (Homebrew) and verify each tool is detected afterwards. |
+| **Tested for real** | 103 unit tests (89% line coverage, mypy-clean), plus GitHub Actions that run real installs on Ubuntu (apt + pip), Windows (Chocolatey) and macOS (Homebrew), and one job that **installs real eSim 2.6 with FOSSEE's own installer** and requires every check to pass against it. |
 
 ## Requirements
 
@@ -39,19 +40,27 @@ Its requirements are not guesses: they come from eSim's own installer scripts in
 ```bash
 git clone https://github.com/YENIGALLADHEERAJ/esim-tool-manager.git
 cd esim-tool-manager
-
-# Option A: run directly, no install
-python -m esim_tool_manager --help        # Windows: py -3 -m esim_tool_manager --help
-
-# Option B: install the commands
-pip install .
-esim-tm --help        # command line
-esim-tm-gui           # desktop GUI
 ```
+
+**Option A: run it directly, nothing to install (works everywhere)**
+
+```bash
+python3 -m esim_tool_manager doctor        # Windows: py -3 -m esim_tool_manager doctor
+```
+
+**Option B: install the `esim-tm` and `esim-tm-gui` commands**
+
+| System | Command |
+|---|---|
+| Ubuntu 23.04+ / Debian 12+ | `sudo apt install pipx && pipx install .` |
+| Windows, macOS, or inside a virtualenv | `pip install .` |
+
+On Ubuntu 23.04 and later the system Python is *externally managed* (PEP 668), and a plain `pip install` is refused, so use `pipx` or Option A. The tool itself handles this too: on such a Python it installs eSim's Python packages through apt (`python3-numpy`, `python3-pyqt6`, …), the same packages eSim's installer uses, and suggests a virtualenv for the few that have no apt package.
 
 ## Quick start
 
 ```bash
+esim-tm esim                      # is eSim itself installed and healthy?
 esim-tm doctor                    # what does eSim need, what is missing, how to fix it
 esim-tm install --missing         # install every missing required tool (asks first)
 esim-tm env --persist             # put the tools on PATH permanently
@@ -96,6 +105,25 @@ $ esim-tm doctor --profile esim-2.6       # just this command
 | Unsupported OS | — | Ubuntu 22.04 (`doctor` warns) |
 
 Both profiles install GHDL only as `ghdl-llvm`, never the `ghdl` meta-package, and flag an installed mcode build. eSim's installer explains that mcode cannot link the NGHDL socket server.
+
+### Check the eSim installation itself
+
+```text
+$ esim-tm esim
+eSim 2.6 installed at /home/user/eSim
+Active profile: esim-2.6 (auto: matches installed eSim 2.6)
+
+  - OK [eSim] eSim_HOME: /home/user/eSim
+  - OK [eSim] KicadLib: /home/user/eSim/library/kicadLibrary
+  - OK [eSim] virtualenv: /home/user/.esim/env/bin/python3 (eSim's Python packages are checked here)
+  - INFO [workspace] workspace.txt: no workspace chosen yet; eSim asks on first start
+  - OK [NGHDL] IVERILOG: /home/user/nghdl-simulator/iverilog/bin/iverilog
+  - OK [NGHDL] VVP: /home/user/nghdl-simulator/iverilog/bin/vvp
+  ...
+Result: eSim installation looks healthy
+```
+
+This is real output from the CI job that installs eSim 2.6 from FOSSEE/eSim master. It catches a moved eSim folder, a missing KiCad library, an unwritable workspace, and broken co-simulation paths, each with the fix. `doctor` includes the problems in its summary.
 
 ### See what is installed
 
@@ -204,10 +232,12 @@ Add or override tools without editing code by creating `~/.esim-tool-manager/too
 python -m unittest discover -s tests -t tests -v      # Windows: py -3 -m unittest ...
 ```
 
-* **62 unit tests** run on any OS in a few seconds. A fake command runner and filesystem stand in for real package managers, so they need no network and install nothing. A GUI smoke test opens the real window when a display is available.
+* **103 unit tests**, 89% line coverage, run on any OS in about a minute. A fake command runner and filesystem stand in for real package managers, so they need no network and install nothing. A GUI smoke test opens the real window when a display is available.
 * **GitHub Actions** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on every push:
-  * `ruff` lint, and the unit tests on Ubuntu, Windows and macOS (Python 3.12, plus 3.8 on Ubuntu as the oldest supported version);
+  * `ruff` lint and `mypy` static type checking; the unit tests on Ubuntu, Windows and macOS (Python 3.12, plus 3.8 as the oldest supported version), with a coverage gate of 85% on Windows, where the GUI tests also run;
+  * **Ubuntu's own Python** (PEP 668, externally managed): Python packages must be installed through apt, and the README's `pipx install .` must work;
   * **real installs**: Ubuntu installs ngspice, verilator (+ make, g++), iverilog, ghdl-llvm, xterm and the Python packages with apt and pip; Windows installs ngspice with Chocolatey; macOS installs ngspice and verilator with Homebrew. Each job then checks that `esim-tm list --json` reports every tool as `ok` with a path on disk, and publishes the environment report in the job summary.
+  * **real eSim**: installs eSim 2.6 from FOSSEE/eSim master with eSim's own `install-eSim.sh`, then requires `esim-tm esim` to pass, the `auto` profile to match eSim's `VERSION`, and `doctor` to find every required tool. This job found a real bug: eSim keeps its pip packages in `~/.esim/env`, so they must be checked there, not in the system Python.
 
 ### Trying it safely on your own machine
 
@@ -233,6 +263,7 @@ esim_tool_manager/
   detector.py          locate binaries, read versions, reject unusable builds
   version.py           version parsing and range matching
   package_managers.py  apt / brew / choco / winget / pip adapters
+  esimcheck.py         checks of the eSim installation itself
   config.py            settings
   envsetup.py          PATH and environment variables
   report.py            Markdown environment report
@@ -250,7 +281,7 @@ DESIGN.md              design document
 
 * The profiles reflect the FOSSEE/eSim `master` and `installers` branches as of November 2026. When eSim changes its installer, update the matching file in `data/profiles/`.
 * On Ubuntu, eSim's NGHDL step builds its own ngspice (in `~/nghdl-simulator`). The manager finds that build, but installing ngspice through apt gives a separate system copy.
-* eSim's installer gets PyQt5/PyQt6 from apt on Ubuntu. This tool installs Python packages with pip into the interpreter set by `config set python`; a virtual environment is the safest choice.
+* Python packages are checked in, in order: the interpreter set by `config set python`, eSim's virtualenv (`~/.esim/env`) when it exists, otherwise the Python running the tool. eSim's virtualenv also sees apt's `python3-pyqt6`, so PyQt installed by eSim's installer is detected. They are installed with pip, or with apt when that Python is externally managed (PEP 668) or has no pip.
 * Verilator, GHDL (LLVM) and Icarus Verilog have no winget/Chocolatey packages. On Windows the manager reports them as manual installs and points to MSYS2, which is what eSim's own Windows build uses.
 * Homebrew can only install its current version of a tool, so pins are reported, not enforced, on macOS.
 * winget changes to `PATH` only appear in new terminals. The manager also searches the usual install folders, so it still finds freshly installed tools.

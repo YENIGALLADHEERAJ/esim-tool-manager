@@ -46,7 +46,7 @@ def build(tm: ToolManager, history: int = 10) -> str:
     ]
     unsupported = tm.unsupported_reason()
     if unsupported:
-        lines += ["", f"> **Warning:** {profile.name} does not support this OS release: {unsupported}"]
+        lines += ["", f"> **Warning:** {tm.profile_name} does not support this OS release: {unsupported}"]
 
     lines += [
         "",
