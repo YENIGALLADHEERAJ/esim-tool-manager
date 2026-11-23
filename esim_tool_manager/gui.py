@@ -38,9 +38,9 @@ COLUMNS = (
     ("required", "Required", 90),
     ("version", "Installed", 100),
     ("latest", "Latest", 90),
-    ("needs", "Needs", 110),
+    ("needs", "Needs", 140),
     ("state", "Status", 105),
-    ("where", "Location / note", 360),
+    ("where", "Location / note", 340),
 )
 
 
