@@ -43,7 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.0
       - run: uv python install 3.8
       - run: uv run --no-project --python 3.8 python -m unittest discover -s tests -t tests -v
 
@@ -71,8 +71,8 @@ jobs:
           | python .github/scripts/assert_tools.py
       - name: Doctor must now pass for the installed tools
         run: python -m esim_tool_manager doctor ngspice verilator iverilog ghdl xterm
-      - name: eSim 2.6 needs ngspice >= 45 (expected to flag Ubuntu's apt ngspice)
-        run: python -m esim_tool_manager doctor ngspice --profile esim-2.6 || true
+      - name: Check the same machine against eSim 2.6 (needs ngspice >= 45, verilator >= 5)
+        run: python -m esim_tool_manager doctor ngspice verilator --profile esim-2.6
       - name: Update check
         run: python -m esim_tool_manager outdated
       - name: Environment scripts
