@@ -34,9 +34,9 @@ STATE_COLORS = {
 }
 COLUMNS = (
     ("tool", "Tool", 150),
-    ("category", "Category", 75),
-    ("required", "Required", 70),
-    ("version", "Installed", 95),
+    ("category", "Category", 95),
+    ("required", "Required", 90),
+    ("version", "Installed", 100),
     ("latest", "Latest", 90),
     ("needs", "Needs", 110),
     ("state", "Status", 105),
@@ -56,8 +56,8 @@ class App:
         self._worker: Optional[threading.Thread] = None
 
         root.title(f"eSim Tool Manager {__version__}")
-        root.geometry("1120x680")
-        root.minsize(860, 520)
+        root.geometry("1200x780")
+        root.minsize(960, 600)
         self._build()
         self._rebuild_manager()
         self.write("Select tools and press Install, or use Install missing. Double-click a row for "
@@ -79,8 +79,6 @@ class App:
         self.dry_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(top, text="Dry run (show commands only)", variable=self.dry_var,
                         command=self._on_dry_run).pack(side="left")
-        self.summary = ttk.Label(top, text="", foreground="#57606a")
-        self.summary.pack(side="right")
 
         bar = ttk.Frame(self.root, padding=(10, 0, 10, 6))
         bar.pack(fill="x")
@@ -99,12 +97,20 @@ class App:
             button.pack(side="left", padx=(0, 6))
             self.buttons.append(button)
 
+        # Bottom bar first, so it stays visible however small the window gets.
+        bottom = ttk.Frame(self.root, padding=(10, 2, 10, 6))
+        bottom.pack(fill="x", side="bottom")
+        self.status = ttk.Label(bottom, text="Ready", anchor="w")
+        self.status.pack(side="left")
+        self.summary = ttk.Label(bottom, text="", foreground="#57606a")
+        self.summary.pack(side="right")
+
         panes = ttk.PanedWindow(self.root, orient="vertical")
         panes.pack(fill="both", expand=True, padx=10, pady=(0, 6))
 
         table = ttk.Frame(panes)
         self.tree = ttk.Treeview(table, columns=[c[0] for c in COLUMNS], show="headings",
-                                 selectmode="extended")
+                                 selectmode="extended", height=20)  # room for every tool, no scrolling
         for key, title, width in COLUMNS:
             self.tree.heading(key, text=title)
             self.tree.column(key, width=width, anchor="w", stretch=(key == "where"))
@@ -118,16 +124,13 @@ class App:
         panes.add(table, weight=3)
 
         logframe = ttk.Frame(panes)
-        self.log = tk.Text(logframe, height=10, wrap="word", state="disabled",
+        self.log = tk.Text(logframe, height=7, wrap="word", state="disabled",
                            font=("Consolas", 9) if sys.platform.startswith("win") else ("Monospace", 9))
         logscroll = ttk.Scrollbar(logframe, orient="vertical", command=self.log.yview)
         self.log.configure(yscrollcommand=logscroll.set)
         self.log.pack(side="left", fill="both", expand=True)
         logscroll.pack(side="right", fill="y")
         panes.add(logframe, weight=1)
-
-        self.status = ttk.Label(self.root, text="Ready", anchor="w", padding=(10, 2, 10, 6))
-        self.status.pack(fill="x")
 
     # --------------------------------------------------------------- plumbing
     def _rebuild_manager(self) -> None:
