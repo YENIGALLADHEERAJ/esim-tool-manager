@@ -144,6 +144,20 @@ class InspectTests(unittest.TestCase):
         self.assertEqual(statuses(install)[("NGHDL", "VVP")], "fail")
         self.assertIn("d_cosim", next(c.detail for c in install.checks if c.name == "VVP"))
 
+    def test_esim_virtualenv_is_found(self):
+        make_install(self.user)
+        self.assertIsNone(esimcheck.inspect(self.user).python)
+        python = self.user / ".esim" / "env" / "bin" / "python3"
+        touch(python)
+        install = esimcheck.inspect(self.user)
+        self.assertEqual(install.python, str(python))
+        self.assertEqual(statuses(install)[("eSim", "virtualenv")], "ok")
+
+    def test_empty_virtualenv_fails(self):
+        make_install(self.user)
+        (self.user / ".esim" / "env").mkdir()
+        self.assertEqual(statuses(esimcheck.inspect(self.user))[("eSim", "virtualenv")], "fail")
+
     def test_without_nghdl_is_only_info(self):
         make_install(self.user, nghdl=False)
         install = esimcheck.inspect(self.user)
@@ -199,6 +213,17 @@ class AutoProfileTests(unittest.TestCase):
         check = next(c for c in tm.esim_report().checks if c.area == "profile")
         self.assertEqual(check.status, "warn")
         self.assertEqual(check.fix, "esim-tm config set profile auto")
+
+    def test_python_packages_checked_in_esim_virtualenv(self):
+        """Found on a real eSim 2.6 install: its pip packages live in ~/.esim/env."""
+        make_install(self.user, "2.6")
+        venv = self.user / ".esim" / "env" / "bin" / "python3"
+        touch(venv)
+        tm = self.manager()
+        self.assertEqual(tm.package_python(), str(venv))
+        self.assertEqual(tm.package_manager("pip").python, str(venv))
+        tm.config.data["python"] = "/opt/other/python"  # an explicit setting still wins
+        self.assertEqual(tm.package_python(), "/opt/other/python")
 
     def test_cli_esim_json(self):
         make_install(self.user, "2.6")

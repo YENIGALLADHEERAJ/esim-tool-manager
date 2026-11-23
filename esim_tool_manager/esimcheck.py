@@ -51,6 +51,9 @@ class EsimInstall:
     installed: bool
     version: Optional[str] = None
     home: Optional[str] = None
+    # The virtualenv eSim runs in (install-eSim.sh: ~/.esim/env, created with
+    # --system-site-packages); eSim's pip packages live there, not in system Python.
+    python: Optional[str] = None
     checks: List[Check] = field(default_factory=list)
 
     @property
@@ -81,9 +84,31 @@ def inspect(user_home: Optional[Path] = None) -> EsimInstall:
     result = EsimInstall(installed=False)
     _check_esim_config(home, result)
     if result.installed:
+        _check_venv(home, result)
         _check_workspace(home, result)
     _check_nghdl(home, result)
     return result
+
+
+def venv_python(user_home: Path) -> Optional[Path]:
+    """Interpreter of eSim's virtualenv (~/.esim/env), if it exists."""
+    env = Path(user_home) / ".esim" / "env"
+    for candidate in (env / "bin" / "python3", env / "bin" / "python", env / "Scripts" / "python.exe"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _check_venv(home: Path, result: EsimInstall) -> None:
+    python = venv_python(home)
+    if python:
+        result.python = str(python)
+        result.checks.append(Check("eSim", "virtualenv", "ok",
+                                   f"{python} (eSim's Python packages are checked here)"))
+    elif (home / ".esim" / "env").exists():
+        result.checks.append(Check("eSim", "virtualenv", "fail",
+                                   f"{home / '.esim' / 'env'} exists but has no Python interpreter",
+                                   "re-run eSim's installer to recreate the virtualenv"))
 
 
 def _check_esim_config(home: Path, result: EsimInstall) -> None:

@@ -80,10 +80,10 @@ jobs:
           active=$(python3 -m esim_tool_manager doctor --json | python3 -c "import json,sys; print(json.load(sys.stdin)['profile'])")
           echo "eSim VERSION -> $expected, tool manager chose -> $active"
           test "$active" = "$expected"
-      - name: Tool status on a real eSim machine
+      - name: Every required tool must be found on a real eSim machine (incl. eSim's virtualenv)
         run: |
-          python3 -m esim_tool_manager doctor || true
           python3 -m esim_tool_manager list || true
+          python3 -m esim_tool_manager doctor
       - name: Environment report
         if: always()
         run: |

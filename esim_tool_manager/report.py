@@ -40,7 +40,7 @@ def build(tm: ToolManager, history: int = 10) -> str:
         f"| Operating system | {_cell(p.describe())} |",
         f"| Administrator | {'yes' if p.is_admin else 'no'} |",
         f"| Python (tool manager) | {_cell(p.python)} |",
-        f"| Python (eSim packages) | {_cell(tm.config.python or 'same as above')} |",
+        f"| Python (eSim packages) | {_cell(tm.package_python() or 'same as above')} |",
         f"| Package managers found | {_cell(', '.join(tm.available_managers()))} |",
         f"| Preferred order | {_cell(', '.join(tm.config.managers_for(p.system)))} |",
     ]

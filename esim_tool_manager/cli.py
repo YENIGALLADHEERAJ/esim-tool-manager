@@ -105,6 +105,8 @@ def cmd_doctor(tm: ToolManager, args) -> int:
         print("  " + paint(f"WARNING: {profile.name} does not support this OS release: {unsupported}",
                            "failed"))
     print(f"Python          : {p.python}")
+    if tm.package_python():
+        print(f"eSim packages in: {tm.package_python()}")
     print(f"Package managers: {', '.join(tm.available_managers()) or 'none found'}"
           f"  (preferred: {', '.join(tm.config.managers_for(p.system)) or '-'})")
     print("\nDependency tree:")

@@ -99,6 +99,18 @@ class ToolManager:
             self._esim = esimcheck.inspect(self.user_home)
         return self._esim
 
+    def package_python(self) -> Optional[str]:
+        """Interpreter whose Python packages are checked and installed.
+
+        Order: the ``python`` setting, then eSim's own virtualenv
+        (``~/.esim/env``, where eSim 2.6's installer puts its pip packages and
+        which eSim runs in), then the interpreter running this tool (None).
+        """
+        if self.config.python:
+            return self.config.python
+        venv = esimcheck.venv_python(self.user_home)
+        return str(venv) if venv else None
+
     def _auto_profile(self) -> Tuple[str, str]:
         names = [p.name for p in available_profiles(self.config.home)]
         install = self.esim_install()
@@ -131,7 +143,7 @@ class ToolManager:
         if name not in self._managers:
             cls = MANAGERS[name]
             if cls is Pip:
-                self._managers[name] = Pip(self.runner, self.which, python=self.config.python)
+                self._managers[name] = Pip(self.runner, self.which, python=self.package_python())
             else:
                 self._managers[name] = cls(self.runner, self.which)
         return self._managers[name]
