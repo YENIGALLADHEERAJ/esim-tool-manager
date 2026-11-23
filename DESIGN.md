@@ -18,10 +18,10 @@ The Tool Manager automates installing, detecting, version-checking, updating and
 | Detect every tool eSim needs, with its version and location | Building tools from source |
 | Install missing tools through the OS package manager, dependencies first | Shipping its own copies of binaries |
 | Enforce version requirements and allow pinning exact versions | Replacing eSim's own installer |
-| Check for and apply updates | GUI (the design leaves room for one; see §9) |
+| Check for and apply updates | |
 | Manage `PATH` and environment variables | |
-| Log every action | |
-| Zero third-party dependencies (stdlib only), so it runs before anything else is installed | |
+| Log every action; CLI *and* GUI | |
+| Zero third-party dependencies (stdlib only, Tkinter for the GUI), so it runs before anything else is installed | |
 
 ### Requirement coverage
 
@@ -33,14 +33,18 @@ The task asks for any two of these. All five are implemented.
 | Update and upgrade system | `manager.check_updates` / `plan_update`, CLI `outdated` / `update` |
 | Configuration handling (settings, paths, environment variables) | `config.py`, `envsetup.py`, CLI `config` / `env` |
 | Dependency checker | `registry.resolve` (dependency graph), `manager.dependency_report`, CLI `doctor` |
-| User interface + action log | `cli.py`, `actionlog.py`, CLI `list` / `log` |
-| *Optional:* cross-platform, package-manager integration | apt, Homebrew, Chocolatey, winget, pip adapters |
+| User interface + action log | `cli.py` (command line), `gui.py` (Tkinter), `actionlog.py`, `report.py`; CLI `list` / `log` / `report` |
+| *Optional:* cross-platform, package-manager integration | apt, Homebrew, Chocolatey, winget, pip adapters, verified by real installs in CI on all three OSes (§8) |
 
 ## 3. Architecture
 
 ```mermaid
 flowchart TD
     CLI["cli.py<br/>commands, tables, prompts, --json"] --> TM
+    GUI["gui.py<br/>Tkinter window, worker thread,<br/>live output pane"] --> TM
+    CLI --> REP["report.py<br/>Markdown environment report"]
+    GUI --> REP
+    REP --> TM
 
     subgraph Core
         TM["manager.py<br/>ToolManager: plan, then execute"]
@@ -54,10 +58,11 @@ flowchart TD
         PLAT["platform_info.py<br/>OS, distro, admin?"]
     end
 
-    RUN["runner.py<br/>the only place subprocesses start<br/>(dry-run, timeouts, errors)"]
+    RUN["runner.py<br/>the only place subprocesses start<br/>(dry-run, timeouts, errors, live output)"]
 
     TM --> REG & DET & PM & CFG & LOG & PLAT
     CLI --> ENV
+    GUI --> ENV
     DET --> VER
     REG --> VER
     DET --> RUN
@@ -69,7 +74,7 @@ flowchart TD
 
 ### Layers
 
-1. **Interface:** `cli.py`. Parses arguments, renders tables or JSON, asks for confirmation. It contains no business logic, so a GUI could call the same `ToolManager` methods.
+1. **Interface:** `cli.py` and `gui.py`. They parse input, render tables/JSON or a window, and ask for confirmation. Neither contains business logic: both call the same `ToolManager` methods, which is why the GUI took no changes to the core.
 2. **Orchestration:** `manager.py`. Decides *what* should happen.
 3. **Domain services:** registry, detector, version, config, envsetup, actionlog. Each has one responsibility.
 4. **Adapters:** `package_managers.py`. Translate generic "install X at version V" into commands for each package manager.
@@ -88,6 +93,10 @@ flowchart TD
 | `envsetup.py` | Generates `esim-env.sh` / `esim-env.ps1`; persists `PATH` (user scope only) | `collect`, `write_scripts`, `persist` |
 | `actionlog.py` | Rotating text log + JSON-lines action history | `ActionLog.record`, `ActionLog.tail` |
 | `platform_info.py` | OS, distro, architecture, admin rights | `detect`, `PlatformInfo` |
+| `runner.py` | Runs commands: captured for queries, streamed line by line for installs (keeping the last lines for error messages); dry-run; timeouts | `Runner`, `Result` |
+| `report.py` | Markdown environment report: system, profile, every tool, problems, pins, recent actions | `build` |
+| `cli.py` | Command-line interface | `main`, one `cmd_*` per command |
+| `gui.py` | Tkinter GUI: tool table, actions, live log pane; long work on a worker thread, results back through a queue | `App`, `main` |
 | `runner.py` | Runs commands with timeouts; dry-run for mutating commands | `Runner`, `Result` |
 
 ## 5. Data model
@@ -193,7 +202,10 @@ Design points:
 * **Plan, then execute.** Planning is read-only. The user sees the exact commands before anything runs. `--dry-run` runs the whole pipeline without mutating commands, and `--json` exposes the plan to scripts.
 * **Verification.** After installing, the tool is detected again. Exit code 0 alone is not trusted.
 * **Failure isolation.** If `make` fails, `verilator` is skipped with the reason "dependency failed: make". Independent tools still install.
-* **Privilege awareness.** On Windows, Chocolatey needs an elevated shell. The plan marks those items `blocked` up front instead of failing halfway. On Linux, apt commands are prefixed with `sudo` when not running as root.
+* **Privilege awareness.** On Windows, Chocolatey needs an elevated shell. The plan marks those items `blocked` up front instead of failing halfway. On Linux, apt runs through `sudo` in a terminal (or on CI, where sudo is passwordless) and through `pkexec` when the GUI was started from the desktop with no terminal, so the password prompt appears as a dialog.
+* **Fresh-machine robustness.** Before the first apt install of a run, `apt-get update` refreshes the index once (a stale index is the most common cause of "Unable to locate package"). apt runs with `DEBIAN_FRONTEND=noninteractive` so package configuration never stops to ask questions. A pinned `8.0.8` is resolved with `apt-cache madison` to Debian's real version string `8.0.8+dfsg-1`, which `apt-get install kicad=8.0.8` would otherwise reject.
+* **Live output.** Install commands stream line by line to the terminal or the GUI's log pane (progress-bar `\r` redraws are collapsed to their final state). The last lines are kept, so a failure is reported with apt's actual error rather than just an exit code.
+* **Rejecting unusable builds.** Some tools run fine but cannot work with eSim. `reject_patterns` in the registry match the version output; GHDL printing `mcode` is marked incompatible with the reason, and the fix installs `ghdl-llvm`.
 * **Manager selection.** `preferred_managers` in the config sets the order per OS (default Windows: winget then choco). The first manager that is installed *and* has a package for the tool wins. If there is none, the item is `manual` with a download URL.
 * **Choosing a version that fits.** OS package managers install "latest" and cannot take a range. If the spec has an upper bound, the planner first asks for the latest version. If that version is outside the range (winget offers KiCad 10.0.8 while eSim 2.6 needs `<10`), it installs the profile's `recommended_version` (9.0.3) instead. If no recommended version exists, the plan says so and suggests `config pin`. pip *can* take ranges, so Python packages are installed as `volare>=0.20.6,<0.21` directly.
 * **Precedence:** explicit `--version` > config pin > recommended version (only when needed) > latest.
@@ -205,6 +217,12 @@ Design points:
 ### Dependency check (`doctor`)
 
 This builds the dependency tree for all required tools (or the tools named), detects each node, and reports every missing or incompatible tool. For each problem it shows *who needs it* and a fix command. The exit code is non-zero when a required tool has a problem, so it can gate CI or an eSim launcher script.
+
+### Concurrency
+
+Detection mostly waits on subprocesses (`kicad-cli --version`, `winget list`, `pip index`). `list`, `doctor`, planning and `outdated` therefore detect tools on a small thread pool (8 workers) and return results in registry order. Python packages are read in **one** interpreter start-up that lists every installed distribution, instead of one process per package; the cache is cleared after every install. Package-manager availability is checked once, before the threads start.
+
+The GUI runs every action on a worker thread. Results and streamed output return to the Tk main loop through a `queue.Queue` polled every 100 ms, because Tk widgets must only be touched from the main thread. Buttons are disabled while work is running.
 
 ### Configuration and environment
 
@@ -218,7 +236,8 @@ This builds the dependency tree for all required tools (or the tools named), det
 |---|---|
 | Program missing / hangs / not executable | `Runner` returns exit code 127 / 124 / 126 with a message; nothing raises |
 | Unknown tool name, bad spec, bad JSON | Clear `error:` message, exit code 2 |
-| Package manager command fails | Item marked `failed` with stderr; dependents skipped; logged |
+| Package manager command fails | Item marked `failed` with the last lines of its output; dependents skipped; logged |
+| Exception inside a GUI action | Caught on the worker thread, shown in a dialog and the log pane; the window stays usable |
 | Not admin on Windows for choco | Item `blocked` before running |
 | Non-interactive shell without `--yes` | Refuses to change anything |
 | Config write | Written to a temp file then atomically renamed |
@@ -228,13 +247,24 @@ Every action (install, update, config change, update check) is appended to `logs
 ## 8. Testing strategy
 
 * `runner.py` is the only subprocess boundary, and `Detector` takes `which`, `isfile` and `glob` as parameters. Tests swap in a `FakeRunner` and a fake filesystem, so the **whole stack runs on any OS without installing anything**.
-* 50 unit tests cover version parsing and specs, dependency ordering and cycle detection, registry overrides, profiles (loading, merging, user profiles, unsupported-OS detection), detection (PATH, config override, package-database fallback), planning (skips, dependencies, manual, blocked, pins, manager preference, range-aware version choice), execution (verification, failure propagation, dry-run), update checks (pins, never leaving the supported range), parsing of apt/winget/choco output, config round-trip, environment scripts and the CLI.
+* **62 unit tests** cover version parsing and specs, dependency ordering and cycle detection, registry overrides, profiles (loading, merging, user profiles, unsupported-OS detection), detection (PATH, config override, package-database fallback, mcode rejection), planning (skips, dependencies, manual, blocked, pins, manager preference, range-aware version choice, Debian version resolution, Homebrew limits), execution (verification, one index refresh, failure propagation, dry-run), live output streaming, concurrency (order preserved, one pip listing), update checks, sudo/pkexec selection, output parsing for apt/winget/choco, config, environment scripts, the report, the CLI, and a GUI smoke test that opens the real window.
+* **Continuous integration** (GitHub Actions, every push):
+
+  | Job | What it proves |
+  |---|---|
+  | lint | `ruff` (pyflakes, pycodestyle, bugbear) is clean |
+  | unit tests × Ubuntu / Windows / macOS | the code is portable; Python 3.12, plus 3.8 (via `uv`) as the oldest supported version |
+  | integration-ubuntu | **real** `apt-get` + `pip` installs of ngspice, verilator (with make, g++), iverilog, ghdl-llvm, xterm, PyQt5, numpy, matplotlib, psutil, watchdog, then `list --json` must report every one `ok` with a path, and `doctor` must pass |
+  | integration-windows | **real** Chocolatey install of ngspice, detected afterwards; KiCad plan for eSim 2.6 picks 9.x, not winget/choco's 10.x |
+  | integration-macos | **real** Homebrew installs of ngspice and verilator, detected afterwards |
+
+  Each integration job publishes the `report` output in the run summary and uploads it as an artifact.
 
 ## 9. Extensibility and future work
 
 * **New tool:** add a JSON entry.
 * **New package manager** (dnf, pacman, MSYS2): one `PackageManager` subclass registered in `MANAGERS`.
-* **GUI:** `ToolManager` returns plain dataclasses, so a PyQt5 front end (eSim already depends on PyQt5) can reuse it unchanged.
+* **eSim-native GUI:** `ToolManager` returns plain dataclasses, so the Tkinter window could be re-skinned in PyQt to sit inside eSim's own interface.
 * **Direct downloads** for tools with no package (for example Ngspice on Windows without Chocolatey), with SHA-256 checksum verification.
 * **eSim integration:** run `doctor --json` at eSim startup and offer to fix problems.
 * **Per-distro profiles:** eSim 2.6's installer uses a different minimum KiCad major for each Ubuntu release (8 on 25.04, 9 on 24.04 and 26.04). Profiles could gain an `overrides_by_distro` section for this.

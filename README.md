@@ -1,27 +1,33 @@
 # eSim Automated Tool Manager
 
-A command-line tool that installs, checks, updates and configures the external tools **eSim** depends on: Ngspice, KiCad, GHDL, Verilator, Icarus Verilog, build tools, and eSim's Python packages. Requirements come from eSim's own installer scripts, with a profile for each release (2.5 and 2.6). It runs on **Linux, Windows and macOS** and uses only the Python standard library.
+Installs, checks, updates and configures the external tools **eSim** depends on: Ngspice, KiCad, GHDL, Verilator, Icarus Verilog, build tools, and eSim's Python packages. It has a command-line interface and a desktop GUI, runs on **Linux, Windows and macOS**, and uses only the Python standard library, so it works before anything else is installed.
+
+Its requirements are not guesses: they come from eSim's own installer scripts in [FOSSEE/eSim](https://github.com/FOSSEE/eSim), with a profile for each release (2.5 and 2.6).
 
 > Screening task 5, eSim Semester Long Internship (Autumn 2026, FOSSEE).
-> See [DESIGN.md](DESIGN.md) for the architecture.
+> Architecture and design decisions: [DESIGN.md](DESIGN.md).
+
+![eSim Tool Manager GUI](docs/gui.png)
 
 ## Features
 
 | Area | What it does |
 |---|---|
-| **eSim release profiles** | `esim-2.5` and `esim-2.6` hold the requirements of each eSim release, taken from the official installer scripts. Switch with one setting. |
-| **Installation** | Installs missing tools through apt, winget, Chocolatey, Homebrew or pip. Dependencies are installed first, the result is verified afterwards, and exact versions can be installed. |
-| **Version control** | Each tool has a version requirement (`>=35`, `>=8,<10`, `==8.*`). If the package manager's latest version is outside that range (for example winget's KiCad 10 for eSim 2.6), it installs the profile's recommended version instead. You can also pin a tool to an exact version. |
-| **Updates** | `outdated` shows installed and latest versions; `update` upgrades them, but never past the range the eSim release supports, and never a pinned tool. |
-| **Dependency checker** | `doctor` prints the dependency tree, explains what is missing or incompatible, who needs it, and how to fix it. |
-| **Configuration** | Preferred package manager per OS, custom tool locations, the Python interpreter eSim uses. |
-| **PATH / environment** | `env` generates shell scripts that put every tool on `PATH` and set `ESIM_<TOOL>` variables; `--persist` makes the change permanent. |
-| **Logging** | Every action is recorded; `log` shows the history. |
-| **Safety** | Shows the plan and exact commands before changing anything. `--dry-run` everywhere, `--json` for scripting. |
+| **eSim release profiles** | `esim-2.5` and `esim-2.6` hold each release's requirements, taken from the official installer scripts. Switch with one setting. |
+| **Installation** | Installs through apt, winget, Chocolatey, Homebrew or pip. Dependencies are installed first, the package index is refreshed once, and every install is verified by detecting the tool again afterwards. |
+| **Version control** | Each tool has a version range (`>=35`, `>=8,<10`, `==8.*`). If the package manager's newest version is outside it (winget's KiCad 10 for eSim 2.6), the profile's recommended version is installed instead. Exact versions can be pinned; on apt, `8.0.8` is resolved to Debian's full `8.0.8+dfsg-1`. |
+| **eSim-specific checks** | Flags a GHDL built with the mcode backend as incompatible (it cannot link the NGHDL server), warns when the OS release is unsupported (eSim 2.6 on Ubuntu 22.04), and finds NGHDL's own ngspice build in `~/nghdl-simulator`. |
+| **Updates** | `outdated` / `update` upgrade tools, but never past the range the eSim release supports and never a pinned tool. |
+| **Dependency checker** | `doctor` prints the dependency tree, what is missing or incompatible, who needs it, and the fix. |
+| **Configuration** | Preferred package manager per OS, custom tool locations, the Python interpreter eSim uses, version pins. |
+| **PATH / environment** | `env` writes shell scripts that put every tool on `PATH` and set `ESIM_<TOOL>` variables; `--persist` makes it permanent (user scope only). |
+| **Interfaces** | CLI with tables, colours, `--json` and `--dry-run` on every command; Tkinter GUI with live install output. |
+| **Logging & reports** | Every action is logged; `report` produces a Markdown environment report to attach to bug reports. |
+| **Tested for real** | 62 unit tests, plus GitHub Actions that run real installs on Ubuntu (apt + pip), Windows (Chocolatey) and macOS (Homebrew) and verify each tool is detected afterwards. |
 
 ## Requirements
 
-* Python **3.8+**, with no other packages needed.
+* Python **3.8+**, with no other packages needed. The GUI needs Tkinter, which ships with Python on Windows and macOS; on Ubuntu run `sudo apt install python3-tk`.
 * For installs, at least one supported package manager:
   * Linux: `apt` (Debian/Ubuntu)
   * Windows: `winget` (built into Windows 10/11) and/or Chocolatey. Chocolatey needs an Administrator terminal.
@@ -31,18 +37,40 @@ A command-line tool that installs, checks, updates and configures the external t
 ## Setup
 
 ```bash
-git clone <this-repo-url> esim-tool-manager
+git clone https://github.com/YENIGALLADHEERAJ/esim-tool-manager.git
 cd esim-tool-manager
 
 # Option A: run directly, no install
 python -m esim_tool_manager --help        # Windows: py -3 -m esim_tool_manager --help
 
-# Option B: install the `esim-tm` command
+# Option B: install the commands
 pip install .
-esim-tm --help
+esim-tm --help        # command line
+esim-tm-gui           # desktop GUI
 ```
 
-## Usage
+## Quick start
+
+```bash
+esim-tm doctor                    # what does eSim need, what is missing, how to fix it
+esim-tm install --missing         # install every missing required tool (asks first)
+esim-tm env --persist             # put the tools on PATH permanently
+esim-tm gui                       # or do all of this from the GUI
+```
+
+## GUI
+
+`esim-tm gui` (or `esim-tm-gui` after `pip install .`) opens the window shown above:
+
+* **Table:** every tool with installed version, required range, colour-coded status and location. Double-click a row for details (packages, dependencies, download link).
+* **Install selected / Install missing / Update all:** shows the plan with the exact commands, asks for confirmation, then streams the package manager's output live into the log pane. The window stays responsive because the work runs on a background thread.
+* **Check updates:** fills the *Latest* column (↑ marks an available update).
+* **Doctor**, **Set up PATH**, **Save report…**, **Open logs**.
+* **eSim release** drop-down switches profiles; **Dry run** previews commands without changing anything.
+
+On Linux, apt installs started from the GUI ask for your password through the desktop's `pkexec` prompt.
+
+## Command-line usage
 
 ### Choose your eSim release
 
@@ -59,25 +87,27 @@ $ esim-tm doctor --profile esim-2.6       # just this command
 
 | | `esim-2.5` | `esim-2.6` |
 |---|---|---|
-| Source | [`installers` branch, `install-eSim-25.04.sh`](https://github.com/FOSSEE/eSim/tree/installers/Ubuntu/install-eSim-scripts) | [`master`: `Ubuntu/install-eSim.sh`, `requirements.txt`, `windows/deps-manifest.json`](https://github.com/FOSSEE/eSim) |
-| GUI | PyQt5 | PyQt6 + PyQt6-QScintilla |
+| Source | [`installers` branch, `install-eSim-25.04.sh`](https://github.com/FOSSEE/eSim/tree/installers/Ubuntu/install-eSim-scripts) | [`master`: `Ubuntu/install-eSim.sh`, `nghdl/install-nghdl.sh`, `requirements.txt`, `windows/deps-manifest.json`](https://github.com/FOSSEE/eSim) |
+| GUI toolkit | PyQt5 | PyQt6 + PyQt6-QScintilla |
 | KiCad | `>=6.0,<9`, installs 8.0.8 | `>=8.0,<10`, installs 9.0.3 |
 | Ngspice | `>=35` | `>=45` (45.2) |
 | Verilator | `>=4` | `>=5` |
 | Linux extras | xterm (required) | — |
 | Unsupported OS | — | Ubuntu 22.04 (`doctor` warns) |
 
-Both profiles install GHDL only as `ghdl-llvm`, never the `ghdl` meta-package or the mcode build: eSim's own installer notes that mcode cannot link the NGHDL socket server.
+Both profiles install GHDL only as `ghdl-llvm`, never the `ghdl` meta-package, and flag an installed mcode build. eSim's installer explains that mcode cannot link the NGHDL socket server.
 
 ### See what is installed
 
 ```text
 $ esim-tm list
+Profile: esim-2.5
+
 TOOL        CATEGORY  REQUIRED  VERSION  NEEDS   STATUS   LOCATION
 ----------  --------  --------  -------  ------  -------  ------------------
 ngspice     core      yes       42       >=35    ok       /usr/bin/ngspice
-kicad       core      yes       -        >=6.0   missing  -
-ghdl        hdl       no        -        >=1.0   missing  -
+kicad       core      yes       -        >=6.0,<9 missing -
+ghdl        hdl       no        4.1.0    >=1.0   ok       /usr/bin/ghdl
 ...
 ```
 
@@ -87,6 +117,7 @@ The exit code is 1 if a required tool is missing, so it can be used in scripts.
 
 ```text
 $ esim-tm doctor
+eSim profile    : esim-2.5 - eSim 2.5 release (PyQt5, KiCad 6-8, NGHDL-built ngspice 35)
 System          : ubuntu 25.04 (x86_64)
 Python          : 3.13.3
 Package managers: apt, pip  (preferred: apt)
@@ -107,7 +138,7 @@ Problems:
 ### Install
 
 ```bash
-esim-tm install kicad                 # one tool (asks before running)
+esim-tm install kicad                 # one tool (shows the plan, asks first)
 esim-tm install verilator             # also installs make and g++ first
 esim-tm install --missing             # every missing required tool
 esim-tm install --missing --optional  # ...and optional ones (GHDL, Verilator, ...)
@@ -120,7 +151,7 @@ esim-tm install PyQt5 --yes           # no confirmation prompt
 
 ```bash
 esim-tm outdated          # installed vs latest for every tool
-esim-tm update            # upgrade everything that has an update
+esim-tm update            # upgrade everything that has an update (within range)
 esim-tm update kicad -y   # just KiCad, no prompt
 ```
 
@@ -146,37 +177,41 @@ esim-tm env               # writes esim-env.sh and esim-env.ps1
 esim-tm env --persist     # permanent: ~/.bashrc line, or user PATH on Windows
 ```
 
-### Logs and registry
+### Logs, reports and the registry
 
 ```bash
-esim-tm log -n 50   # recent actions (install, update, config...)
-esim-tm tools       # all known tools, their dependencies and package names
+esim-tm log -n 50                 # recent actions (install, update, config...)
+esim-tm report -o my-setup.md     # Markdown environment report for bug reports
+esim-tm tools                     # all known tools, dependencies and package names
 ```
 
-Data is merged in layers: built-in `data/tools.json` → the active profile (`data/profiles/<name>.json`) → your own `~/.esim-tool-manager/tools.json`. To make a new profile, copy one into `~/.esim-tool-manager/profiles/`.
+Data is merged in layers: built-in `data/tools.json` → the active profile (`data/profiles/<name>.json`) → your own `~/.esim-tool-manager/tools.json`. To make a new profile (for example one a college lab pins for every machine), copy one into `~/.esim-tool-manager/profiles/`.
 
 Add or override tools without editing code by creating `~/.esim-tool-manager/tools.json`:
 
 ```json
 { "tools": [
     { "name": "kicad", "version_spec": ">=8,<9" },
-    { "name": "iverilog", "executables": ["iverilog"], "version_args": ["-V"],
-      "version_regex": "version\\s+(\\d+(?:\\.\\d+)*)", "required": false,
-      "packages": { "apt": "iverilog", "brew": "icarus-verilog" } }
+    { "name": "yosys", "executables": ["yosys"], "version_args": ["-V"],
+      "version_regex": "Yosys\\s+(\\d+(?:\\.\\d+)*)", "required": false,
+      "packages": { "apt": "yosys", "brew": "yosys" } }
 ] }
 ```
 
-## Running the tests
+## Testing
 
 ```bash
 python -m unittest discover -s tests -t tests -v      # Windows: py -3 -m unittest ...
 ```
 
-The tests use a fake command runner and filesystem, so they run on any OS, need no network and install nothing.
+* **62 unit tests** run on any OS in a few seconds. A fake command runner and filesystem stand in for real package managers, so they need no network and install nothing. A GUI smoke test opens the real window when a display is available.
+* **GitHub Actions** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on every push:
+  * `ruff` lint, and the unit tests on Ubuntu, Windows and macOS (Python 3.12, plus 3.8 on Ubuntu as the oldest supported version);
+  * **real installs**: Ubuntu installs ngspice, verilator (+ make, g++), iverilog, ghdl-llvm, xterm and the Python packages with apt and pip; Windows installs ngspice with Chocolatey; macOS installs ngspice and verilator with Homebrew. Each job then checks that `esim-tm list --json` reports every tool as `ok` with a path on disk, and publishes the environment report in the job summary.
 
-## Trying it safely
+### Trying it safely on your own machine
 
-To test real installs without touching your main Python, point the manager at a virtual environment:
+Point the manager at a virtual environment so Python packages don't touch your main Python:
 
 ```bash
 python -m venv /tmp/esim-venv
@@ -185,36 +220,40 @@ esim-tm install watchdog --yes
 esim-tm list watchdog
 ```
 
-Use `--dry-run` with system tools to see exactly which `apt`/`winget`/`choco` command would run.
+Use `--dry-run` (or the GUI's *Dry run* box) to see exactly which `apt`/`winget`/`choco`/`brew` command would run.
 
 ## Project layout
 
 ```
 esim_tool_manager/
   cli.py               command-line interface
+  gui.py               Tkinter GUI (same ToolManager as the CLI)
   manager.py           orchestration: plan, execute, verify, updates, dependency report
-  registry.py          tool definitions + dependency graph (topological sort)
-  detector.py          locate binaries, read versions
-  version.py           version parsing and spec matching
+  registry.py          tool definitions, profiles, dependency graph (topological sort)
+  detector.py          locate binaries, read versions, reject unusable builds
+  version.py           version parsing and range matching
   package_managers.py  apt / brew / choco / winget / pip adapters
   config.py            settings
   envsetup.py          PATH and environment variables
+  report.py            Markdown environment report
   actionlog.py         action history and log file
   platform_info.py     OS / distro / admin detection
-  runner.py            subprocess wrapper (dry-run, timeouts)
+  runner.py            subprocess wrapper (dry-run, timeouts, live output)
   data/tools.json      base tool registry
   data/profiles/       per-release requirements (esim-2.5, esim-2.6)
 tests/                 unit tests
+.github/workflows/     CI: lint, unit tests, real installs on 3 OSes
 DESIGN.md              design document
 ```
 
 ## Notes and limitations
 
 * The profiles reflect the FOSSEE/eSim `master` and `installers` branches as of November 2026. When eSim changes its installer, update the matching file in `data/profiles/`.
-* On Ubuntu, eSim's NGHDL step builds its own ngspice (in `~/nghdl-simulator`). The manager searches there as well as `PATH`, but installing ngspice through apt gives a system copy, not eSim's build.
+* On Ubuntu, eSim's NGHDL step builds its own ngspice (in `~/nghdl-simulator`). The manager finds that build, but installing ngspice through apt gives a separate system copy.
 * eSim's installer gets PyQt5/PyQt6 from apt on Ubuntu. This tool installs Python packages with pip into the interpreter set by `config set python`; a virtual environment is the safest choice.
 * Verilator, GHDL (LLVM) and Icarus Verilog have no winget/Chocolatey packages. On Windows the manager reports them as manual installs and points to MSYS2, which is what eSim's own Windows build uses.
-* winget changes to `PATH` only appear in new terminals. The manager also searches the usual install folders, so it can still find freshly installed tools.
+* Homebrew can only install its current version of a tool, so pins are reported, not enforced, on macOS.
+* winget changes to `PATH` only appear in new terminals. The manager also searches the usual install folders, so it still finds freshly installed tools.
 
 ## License
 
