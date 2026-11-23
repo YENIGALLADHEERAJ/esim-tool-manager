@@ -7,7 +7,9 @@ Its requirements are not guesses: they come from eSim's own installer scripts in
 > Screening task 5, eSim Semester Long Internship (Autumn 2026, FOSSEE).
 > Architecture and design decisions: [DESIGN.md](DESIGN.md).
 
-![eSim Tool Manager GUI](docs/gui.png)
+![eSim Tool Manager on Ubuntu 26.04: all 19 tools installed and green](docs/gui.png)
+
+*The GUI on a real Ubuntu 26.04 machine after `esim-tm install --missing --optional`: every tool for the eSim 2.6 profile is found and in the supported version range. Red rows mean "not installed yet" and appear on a fresh machine; this image is produced by the [`screenshot.yml`](.github/workflows/screenshot.yml) workflow, which fails unless every row is green.*
 
 ## Features
 
@@ -237,6 +239,7 @@ python -m unittest discover -s tests -t tests -v      # Windows: py -3 -m unitte
   * `ruff` lint and `mypy` static type checking; the unit tests on Ubuntu, Windows and macOS (Python 3.12, plus 3.8 as the oldest supported version), with a coverage gate of 85% on Windows, where the GUI tests also run;
   * **Ubuntu's own Python** (PEP 668, externally managed): Python packages must be installed through apt, and the README's `pipx install .` must work;
   * **real installs**: Ubuntu installs ngspice, verilator (+ make, g++), iverilog, ghdl-llvm, xterm and the Python packages with apt and pip; Windows installs ngspice with Chocolatey; macOS installs ngspice and verilator with Homebrew. Each job then checks that `esim-tm list --json` reports every tool as `ok` with a path on disk, and publishes the environment report in the job summary.
+  * **every tool at once** ([`screenshot.yml`](.github/workflows/screenshot.yml), run by hand): installs all 19 tools of the eSim 2.6 profile on Ubuntu with the tool manager itself, requires every row to be `ok`, then screenshots the GUI on a virtual display. It found that PyPI's `hdlparse` no longer builds, so the tool now installs eSim's pinned `pyhdlparser` fork from GitHub, as eSim's installer does;
   * **real eSim**: installs eSim 2.6 from FOSSEE/eSim master with eSim's own `install-eSim.sh`, then requires `esim-tm esim` to pass, the `auto` profile to match eSim's `VERSION`, and `doctor` to find every required tool. This job found a real bug: eSim keeps its pip packages in `~/.esim/env`, so they must be checked there, not in the system Python.
 
 ### Trying it safely on your own machine
