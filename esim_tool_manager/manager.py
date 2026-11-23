@@ -1,0 +1,309 @@
+"""Orchestration layer: ties registry, detection, package managers and logging together.
+
+All user-facing operations follow a *plan, then execute* pattern. Planning is
+read-only and returns :class:`PlanItem` objects that the UI can show to the
+user for confirmation; executing runs the commands and verifies the result.
+"""
+
+from __future__ import annotations
+
+import shutil
+from dataclasses import dataclass, field
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
+
+from . import platform_info
+from .actionlog import ActionLog
+from .config import Config
+from .detector import Detector, ToolStatus
+from .package_managers import MANAGERS, PackageManager, Pip
+from .registry import Registry, Tool
+from .runner import Runner, format_command
+from .version import compare, has_upper_bound, parse_version, satisfies
+
+
+@dataclass
+class PlanItem:
+    tool: str
+    action: str  # "install", "upgrade", "skip", "manual", "blocked"
+    reason: str
+    manager: Optional[str] = None
+    package: Optional[str] = None
+    version: Optional[str] = None
+    command: List[str] = field(default_factory=list)
+    requested: bool = True  # False when pulled in as a dependency
+
+    @property
+    def runnable(self) -> bool:
+        return self.action in ("install", "upgrade")
+
+    def describe_command(self) -> str:
+        return format_command(self.command) if self.command else ""
+
+
+@dataclass
+class ActionResult:
+    tool: str
+    status: str  # "done", "skipped", "failed", "manual", "dry-run"
+    detail: str = ""
+
+
+@dataclass
+class UpdateInfo:
+    tool: str
+    installed: Optional[str]
+    latest: Optional[str]
+    manager: Optional[str]
+    update_available: bool
+    note: str = ""
+
+
+class ToolManager:
+    def __init__(
+        self,
+        config: Optional[Config] = None,
+        runner: Optional[Runner] = None,
+        platform: Optional[platform_info.PlatformInfo] = None,
+        registry: Optional[Registry] = None,
+        which: Callable[[str], Optional[str]] = shutil.which,
+        detector: Optional[Detector] = None,
+        log: Optional[ActionLog] = None,
+    ):
+        self.config = config or Config()
+        self.runner = runner or Runner()
+        self.platform = platform or platform_info.detect()
+        self.registry = registry or Registry.load(
+            self.config.user_registry, profile=self.config.profile, user_home=self.config.home
+        )
+        self.log = log or ActionLog(self.config.home)
+        self.which = which
+        self.detector = detector or Detector(self.runner, self.config, self.platform.system, which=which)
+        self._managers: Dict[str, PackageManager] = {}
+        self._available: Dict[str, bool] = {}
+
+    # -- package manager selection -----------------------------------------
+    def package_manager(self, name: str) -> PackageManager:
+        if name not in self._managers:
+            cls = MANAGERS[name]
+            if cls is Pip:
+                self._managers[name] = Pip(self.runner, self.which, python=self.config.python)
+            else:
+                self._managers[name] = cls(self.runner, self.which)
+        return self._managers[name]
+
+    def is_available(self, name: str) -> bool:
+        if name not in self._available:
+            self._available[name] = self.package_manager(name).available()
+        return self._available[name]
+
+    def manager_for(self, tool: Tool) -> Optional[PackageManager]:
+        candidates = ["pip"] if tool.kind == "python" else self.config.managers_for(self.platform.system)
+        for name in candidates:
+            if name in MANAGERS and tool.package_for(name) and self.is_available(name):
+                return self.package_manager(name)
+        return None
+
+    def available_managers(self) -> List[str]:
+        return [name for name in MANAGERS if self.is_available(name)]
+
+    # -- status ------------------------------------------------------------
+    def tools(self, names: Optional[Iterable[str]] = None) -> List[Tool]:
+        """Named tools, or every tool that applies to this operating system."""
+        if not names:
+            return [t for t in self.registry.tools.values() if t.applies_to(self.platform.system)]
+        return [self.registry.get(n) for n in names]
+
+    def unsupported_reason(self) -> Optional[str]:
+        """Why the active profile does not support this OS release, if it doesn't."""
+        profile = self.registry.profile
+        if not profile:
+            return None
+        return profile.unsupported_reason(self.platform.distro_id, self.platform.distro_version)
+
+    def status(self, tool: Tool) -> ToolStatus:
+        return self.detector.status(tool, self.manager_for(tool))
+
+    def statuses(self, names: Optional[Iterable[str]] = None) -> List[ToolStatus]:
+        return [self.status(t) for t in self.tools(names)]
+
+    # -- dependency checker ------------------------------------------------
+    def dependency_report(self, names: Optional[Iterable[str]] = None) -> dict:
+        """Check ``names`` (default: required tools) and everything they depend on."""
+        roots = list(names) if names else [t.name for t in self.tools() if t.required]
+        order = self.registry.resolve(roots)
+        statuses = {name: self.status(self.registry.get(name)) for name in order}
+        problems = []
+        for name in order:
+            st = statuses[name]
+            if st.state in ("missing", "incompatible"):
+                needed_by = [t for t in order if name in self.registry.get(t).depends_on]
+                problems.append({
+                    "tool": name,
+                    "state": st.state,
+                    "required": st.required or name in roots or bool(needed_by),
+                    "needed_by": needed_by,
+                    "note": st.note,
+                    "fix": self._fix_hint(self.registry.get(name)),
+                })
+        return {
+            "checked": order,
+            "tree": {name: self.registry.get(name).depends_on for name in order},
+            "statuses": statuses,
+            "problems": problems,
+            "ok": not any(p["required"] for p in problems),
+        }
+
+    def _fix_hint(self, tool: Tool) -> str:
+        if self.manager_for(tool):
+            return f"esim-tm install {tool.name}"
+        if tool.manual_url:
+            return f"no supported package manager here; install manually: {tool.manual_url}"
+        return "no supported package manager here; install manually"
+
+    # -- planning ----------------------------------------------------------
+    def plan_install(self, names: Iterable[str], version: Optional[str] = None,
+                     force: bool = False) -> List[PlanItem]:
+        requested = [self.registry.get(n).name for n in names]
+        plan = []
+        for name in self.registry.resolve(requested):
+            tool = self.registry.get(name)
+            is_requested = name in requested
+            st = self.status(tool)
+            target = (version if is_requested and version else None) or self.config.pins.get(name)
+            if st.state == "ok" and not force and (not target or compare(st.version, target) == 0):
+                plan.append(PlanItem(name, "skip", f"already installed ({st.version})", requested=is_requested))
+                continue
+            if st.state == "unknown-version" and not force and not target:
+                plan.append(PlanItem(name, "skip", "already installed (version unknown)", requested=is_requested))
+                continue
+            plan.append(self._plan_change(tool, st, "install", target, is_requested))
+        return plan
+
+    def plan_update(self, names: Optional[Iterable[str]] = None) -> List[PlanItem]:
+        plan = []
+        for info in self.check_updates(names):
+            if info.update_available:
+                tool = self.registry.get(info.tool)
+                mgr = self.package_manager(info.manager)
+                pkg = tool.package_for(mgr.name)
+                plan.append(PlanItem(tool.name, "upgrade", f"{info.installed} -> {info.latest}",
+                                     mgr.name, pkg, info.latest, mgr.upgrade_cmd(pkg)))
+            else:
+                plan.append(PlanItem(info.tool, "skip", info.note or "up to date"))
+        return plan
+
+    def _plan_change(self, tool: Tool, st: ToolStatus, action: str,
+                     version: Optional[str], requested: bool) -> PlanItem:
+        mgr = self.manager_for(tool)
+        if mgr is None:
+            hint = f"install manually: {tool.manual_url}" if tool.manual_url else "install manually"
+            return PlanItem(tool.name, "manual", f"no supported package manager on this system; {hint}",
+                            requested=requested)
+        if mgr.needs_admin and self.platform.system == "windows" and not self.platform.is_admin:
+            return PlanItem(tool.name, "blocked",
+                            f"{mgr.name} needs an Administrator terminal; re-run elevated",
+                            mgr.name, requested=requested)
+        pkg = tool.package_for(mgr.name)
+        reason = "missing" if st.state == "missing" else (st.note or st.state)
+        spec = st.spec
+        if isinstance(mgr, Pip):
+            # pip understands ranges directly: "volare>=0.20.6,<0.21".
+            cmd = mgr.install_cmd(pkg, version, spec=None if version else spec)
+        else:
+            if not version:
+                version, note = self._choose_version(tool, mgr, pkg, spec)
+                reason += note
+            cmd = mgr.install_cmd(pkg, version)
+        if version:
+            reason += f", target version {version}"
+        return PlanItem(tool.name, action, reason, mgr.name, pkg, version, cmd, requested)
+
+    def _choose_version(self, tool: Tool, mgr: PackageManager, pkg: str,
+                        spec: str) -> Tuple[Optional[str], str]:
+        """Pick a concrete version for an OS package manager, which cannot take ranges.
+
+        The default (latest) is fine unless the spec caps the version, e.g.
+        KiCad ">=8.0,<10" while winget's latest is 10.x. Then fall back to the
+        profile's recommended version, or warn when there is none.
+        """
+        if not spec or not has_upper_bound(spec):
+            return None, ""
+        latest = mgr.latest_version(pkg)
+        if latest is None or satisfies(latest, spec):
+            return None, ""
+        if tool.recommended_version:
+            return tool.recommended_version, f"; latest {latest} is outside {spec}"
+        return None, (f"; WARNING latest {latest} is outside {spec} - "
+                      f"pin a version with 'config pin {tool.name} <version>'")
+
+    # -- execution ---------------------------------------------------------
+    def execute(self, plan: List[PlanItem], timeout: float = 3600) -> List[ActionResult]:
+        results: List[ActionResult] = []
+        failed: set = set()
+        for item in plan:
+            tool = self.registry.get(item.tool)
+            broken = [d for d in tool.depends_on if d in failed]
+            if broken:
+                result = ActionResult(item.tool, "skipped", f"dependency failed: {', '.join(broken)}")
+                failed.add(item.tool)
+            elif item.action == "skip":
+                result = ActionResult(item.tool, "skipped", item.reason)
+            elif item.action in ("manual", "blocked"):
+                result = ActionResult(item.tool, "manual", item.reason)
+                if self._is_hard_requirement(item, tool):
+                    failed.add(item.tool)
+            else:
+                result = self._run_item(item, tool, timeout)
+                if result.status == "failed":
+                    failed.add(item.tool)
+            self.log.record(item.action, item.tool, result.status, result.detail)
+            results.append(result)
+        return results
+
+    @staticmethod
+    def _is_hard_requirement(item: PlanItem, tool: Tool) -> bool:
+        return item.requested or tool.required
+
+    def _run_item(self, item: PlanItem, tool: Tool, timeout: float) -> ActionResult:
+        outcome = self.runner.run(item.command, timeout=timeout, mutating=True)
+        if self.runner.dry_run:
+            return ActionResult(item.tool, "dry-run", item.describe_command())
+        if not outcome.ok:
+            detail = outcome.stderr.strip() or f"exit code {outcome.returncode}"
+            return ActionResult(item.tool, "failed", detail)
+        self._available.clear()
+        after = self.status(tool)
+        if after.state == "ok":
+            return ActionResult(item.tool, "done", f"now at {after.version}")
+        if after.installed:
+            return ActionResult(item.tool, "done", after.note or f"installed ({after.state})")
+        return ActionResult(item.tool, "done",
+                            "command succeeded but tool not detected yet; open a new terminal or run 'env'")
+
+    # -- updates -------------------------------------------------------------
+    def check_updates(self, names: Optional[Iterable[str]] = None) -> List[UpdateInfo]:
+        infos = []
+        for tool in self.tools(names):
+            st = self.status(tool)
+            mgr = self.manager_for(tool)
+            if not st.installed:
+                infos.append(UpdateInfo(tool.name, None, None, mgr and mgr.name, False, "not installed"))
+                continue
+            if mgr is None:
+                infos.append(UpdateInfo(tool.name, st.version, None, None, False,
+                                        "no supported package manager to query"))
+                continue
+            latest = mgr.latest_version(tool.package_for(mgr.name))
+            pinned = self.config.pins.get(tool.name)
+            available = bool(
+                latest and st.version and parse_version(latest) and compare(latest, st.version) > 0
+            )
+            note = ""
+            if pinned and available:
+                available, note = False, f"pinned to {pinned}"
+            elif available and not satisfies(latest, tool.version_spec):
+                # Never "update" a tool out of the range this eSim release supports.
+                available, note = False, f"{latest} is newer but outside {tool.version_spec}"
+            elif latest is None:
+                note = "could not query latest version"
+            infos.append(UpdateInfo(tool.name, st.version, latest, mgr.name, available, note))
+        return infos

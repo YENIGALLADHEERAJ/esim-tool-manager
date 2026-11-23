@@ -1,0 +1,16 @@
+{
+  "name": "esim-2.5",
+  "description": "eSim 2.5 release (PyQt5, KiCad 6-8, NGHDL-built ngspice 35)",
+  "source": "https://github.com/FOSSEE/eSim/tree/installers/Ubuntu/install-eSim-scripts",
+  "unsupported": [],
+  "tools": [
+    {"name": "kicad", "version_spec": ">=6.0,<9", "recommended_version": "8.0.8"},
+    {"name": "ngspice", "version_spec": ">=35"},
+    {"name": "verilator", "version_spec": ">=4.0"},
+    {"name": "xterm", "required": true},
+    {"name": "PyQt5", "required": true},
+    {"name": "hdlparse", "required": true},
+    {"name": "makerchip-app", "required": false},
+    {"name": "sandpiper-saas", "version_spec": ""}
+  ]
+}

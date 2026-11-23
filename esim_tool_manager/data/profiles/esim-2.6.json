@@ -1,0 +1,24 @@
+{
+  "name": "esim-2.6",
+  "description": "eSim 2.6 / master (PyQt6, KiCad 8-9, ngspice 45.2, GHDL llvm backend, Verilator 5)",
+  "source": "https://github.com/FOSSEE/eSim/tree/master",
+  "unsupported": [
+    {
+      "distro": "ubuntu",
+      "version": "22.04",
+      "reason": "its apt repositories ship Verilator 4 and KiCad 6, older than eSim 2.6 needs"
+    }
+  ],
+  "tools": [
+    {"name": "kicad", "version_spec": ">=8.0,<10", "recommended_version": "9.0.3"},
+    {"name": "ngspice", "version_spec": ">=45", "recommended_version": "45.2"},
+    {"name": "verilator", "version_spec": ">=5.0"},
+    {"name": "xterm", "required": false},
+    {"name": "PyQt6", "required": true},
+    {"name": "PyQt6-QScintilla", "required": true},
+    {"name": "matplotlib", "version_spec": ">=3.7"},
+    {"name": "numpy", "version_spec": ">=1.24"},
+    {"name": "hdlparse", "version_spec": ">=1.0.4"},
+    {"name": "makerchip-app", "required": false}
+  ]
+}

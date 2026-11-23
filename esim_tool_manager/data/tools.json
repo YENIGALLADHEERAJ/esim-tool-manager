@@ -1,0 +1,240 @@
+{
+  "_comment": [
+    "Base tool registry for the eSim Automated Tool Manager.",
+    "Version requirements and required/optional flags for a specific eSim release",
+    "live in data/profiles/<profile>.json and are merged on top of this file.",
+    "Users can add or override entries in <app home>/tools.json.",
+    "Sources: FOSSEE/eSim master (Ubuntu/install-eSim.sh, nghdl/install-nghdl.sh,",
+    "requirements.txt, windows/deps-manifest.json, windows/requirements-windows.txt)",
+    "and the installers branch (Ubuntu/install-eSim-scripts/install-eSim-25.04.sh)."
+  ],
+  "tools": [
+    {
+      "name": "ngspice",
+      "description": "SPICE simulator used by eSim (on Ubuntu, eSim's NGHDL builds its own copy)",
+      "category": "core",
+      "required": true,
+      "executables": ["ngspice_con", "ngspice"],
+      "version_args": ["--version"],
+      "version_regex": "ngspice[-\\s]*(\\d+(?:\\.\\d+)*)",
+      "version_spec": ">=35",
+      "packages": {"apt": "ngspice", "brew": "ngspice", "choco": "ngspice"},
+      "search_paths": {
+        "linux": ["~/nghdl-simulator/install_dir/bin"],
+        "windows": [
+          "C:/Spice64/bin",
+          "C:/Program Files/Spice64/bin",
+          "C:/ProgramData/chocolatey/lib/ngspice/tools/*/bin"
+        ]
+      },
+      "manual_url": "https://ngspice.sourceforge.io/download.html",
+      "depends_on": []
+    },
+    {
+      "name": "kicad",
+      "description": "Schematic capture and PCB layout (eSim's schematic editor and PCB tools)",
+      "category": "core",
+      "required": true,
+      "executables": ["kicad-cli"],
+      "version_args": ["--version"],
+      "version_regex": "(\\d+\\.\\d+(?:\\.\\d+)?)",
+      "version_spec": ">=6.0",
+      "packages": {"apt": "kicad", "brew": "kicad", "choco": "kicad", "winget": "KiCad.KiCad"},
+      "search_paths": {
+        "windows": ["C:/Program Files/KiCad/*/bin"],
+        "darwin": ["/Applications/KiCad/KiCad.app/Contents/MacOS"]
+      },
+      "manual_url": "https://www.kicad.org/download/",
+      "depends_on": []
+    },
+    {
+      "name": "ghdl",
+      "description": "VHDL simulator for NGHDL. Must use the LLVM or GCC backend; mcode cannot link the NGHDL socket server",
+      "category": "hdl",
+      "required": false,
+      "executables": ["ghdl"],
+      "version_args": ["--version"],
+      "version_regex": "GHDL\\s+(\\d+(?:\\.\\d+)*)",
+      "version_spec": ">=1.0",
+      "packages": {"apt": "ghdl-llvm"},
+      "manual_url": "https://github.com/ghdl/ghdl/releases (Windows: MSYS2 package mingw-w64-x86_64-ghdl-llvm)",
+      "depends_on": []
+    },
+    {
+      "name": "verilator",
+      "description": "Verilog compiler used by eSim's NgVeri feature",
+      "category": "hdl",
+      "required": false,
+      "executables": ["verilator", "verilator_bin"],
+      "version_args": ["--version"],
+      "version_regex": "Verilator\\s+(\\d+(?:\\.\\d+)*)",
+      "version_spec": ">=4.0",
+      "packages": {"apt": "verilator", "brew": "verilator"},
+      "manual_url": "https://verilator.org/guide/latest/install.html (Windows: MSYS2 package mingw-w64-x86_64-verilator)",
+      "depends_on": ["make", "g++"]
+    },
+    {
+      "name": "iverilog",
+      "description": "Icarus Verilog, used by eSim's Verilog verifier and co-simulation",
+      "category": "hdl",
+      "required": false,
+      "executables": ["iverilog"],
+      "version_args": ["-V"],
+      "version_regex": "version\\s+(\\d+(?:\\.\\d+)*)",
+      "version_spec": "",
+      "packages": {"apt": "iverilog", "brew": "icarus-verilog"},
+      "search_paths": {"linux": ["~/nghdl-simulator/iverilog/bin"]},
+      "manual_url": "https://bleyer.org/icarus/",
+      "depends_on": []
+    },
+    {
+      "name": "make",
+      "description": "GNU Make, needed to build Verilator models",
+      "category": "build",
+      "required": false,
+      "executables": ["make", "mingw32-make"],
+      "version_args": ["--version"],
+      "version_regex": "Make\\s+(\\d+(?:\\.\\d+)*)",
+      "version_spec": "",
+      "packages": {"apt": "make", "brew": "make", "choco": "make"},
+      "manual_url": "https://www.gnu.org/software/make/",
+      "depends_on": []
+    },
+    {
+      "name": "g++",
+      "description": "C++ compiler, needed to build Verilator models",
+      "category": "build",
+      "required": false,
+      "executables": ["g++"],
+      "version_args": ["--version"],
+      "version_regex": "(\\d+\\.\\d+(?:\\.\\d+)?)",
+      "version_spec": "",
+      "packages": {"apt": "g++", "choco": "mingw"},
+      "manual_url": "https://gcc.gnu.org/install/binaries.html",
+      "depends_on": []
+    },
+    {
+      "name": "xterm",
+      "description": "Terminal eSim opens to show simulation output on Linux",
+      "category": "core",
+      "required": false,
+      "platforms": ["linux"],
+      "executables": ["xterm"],
+      "version_args": ["-version"],
+      "version_regex": "XTerm\\(?(\\d+)",
+      "version_spec": "",
+      "packages": {"apt": "xterm"},
+      "depends_on": []
+    },
+    {
+      "name": "PyQt5",
+      "description": "Qt 5 bindings for the eSim 2.5 GUI",
+      "category": "python",
+      "kind": "python",
+      "required": false,
+      "version_spec": ">=5.9",
+      "packages": {"pip": "PyQt5"},
+      "depends_on": []
+    },
+    {
+      "name": "PyQt6",
+      "description": "Qt 6 bindings for the eSim 2.6 GUI",
+      "category": "python",
+      "kind": "python",
+      "required": false,
+      "version_spec": ">=6.5",
+      "packages": {"pip": "PyQt6"},
+      "depends_on": []
+    },
+    {
+      "name": "PyQt6-QScintilla",
+      "description": "Code editor widget used by eSim 2.6's project-file editor",
+      "category": "python",
+      "kind": "python",
+      "required": false,
+      "version_spec": ">=2.14",
+      "packages": {"pip": "PyQt6-QScintilla"},
+      "depends_on": ["PyQt6"]
+    },
+    {
+      "name": "matplotlib",
+      "description": "Plotting of simulation waveforms",
+      "category": "python",
+      "kind": "python",
+      "required": true,
+      "version_spec": ">=3.1",
+      "packages": {"pip": "matplotlib"},
+      "depends_on": ["numpy"]
+    },
+    {
+      "name": "numpy",
+      "description": "Numerical arrays used by the eSim plotter",
+      "category": "python",
+      "kind": "python",
+      "required": true,
+      "version_spec": ">=1.19",
+      "packages": {"pip": "numpy"},
+      "depends_on": []
+    },
+    {
+      "name": "psutil",
+      "description": "Process management used by eSim",
+      "category": "python",
+      "kind": "python",
+      "required": true,
+      "version_spec": "",
+      "packages": {"pip": "psutil"},
+      "depends_on": []
+    },
+    {
+      "name": "watchdog",
+      "description": "File-system monitoring used by eSim",
+      "category": "python",
+      "kind": "python",
+      "required": true,
+      "version_spec": ">=3.0",
+      "packages": {"pip": "watchdog"},
+      "depends_on": []
+    },
+    {
+      "name": "hdlparse",
+      "description": "Verilog/VHDL parser used by NgVeri",
+      "category": "python",
+      "kind": "python",
+      "required": false,
+      "version_spec": "",
+      "packages": {"pip": "hdlparse"},
+      "depends_on": []
+    },
+    {
+      "name": "sandpiper-saas",
+      "description": "TL-Verilog compiler client for the Makerchip flow",
+      "category": "python",
+      "kind": "python",
+      "required": false,
+      "version_spec": ">=1.1.0,<2",
+      "packages": {"pip": "sandpiper-saas"},
+      "depends_on": []
+    },
+    {
+      "name": "makerchip-app",
+      "description": "Makerchip IDE launcher (eSim 2.5 Makerchip flow)",
+      "category": "python",
+      "kind": "python",
+      "required": false,
+      "version_spec": "",
+      "packages": {"pip": "makerchip-app"},
+      "depends_on": []
+    },
+    {
+      "name": "volare",
+      "description": "Open PDK version manager (eSim 2.6 SKY130 / IHP flows)",
+      "category": "python",
+      "kind": "python",
+      "required": false,
+      "version_spec": ">=0.20.6,<0.21",
+      "packages": {"pip": "volare"},
+      "depends_on": []
+    }
+  ]
+}
