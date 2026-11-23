@@ -20,7 +20,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Callable, List, Optional
 
 from . import __version__, envsetup, report
-from .config import Config
+from .config import AUTO_PROFILE, Config
 from .manager import ToolManager
 from .registry import available_profiles
 from .runner import Runner
@@ -69,7 +69,7 @@ class App:
         top.pack(fill="x")
         ttk.Label(top, text="eSim release:").pack(side="left")
         self.profile_var = tk.StringVar(value=self.config.profile or "")
-        names = [p.name for p in available_profiles(self.config.home)]
+        names = [AUTO_PROFILE] + [p.name for p in available_profiles(self.config.home)]
         self.profile_box = ttk.Combobox(top, textvariable=self.profile_var, values=names,
                                         state="readonly", width=12)
         self.profile_box.pack(side="left", padx=(4, 12))
@@ -207,7 +207,10 @@ class App:
                 self.tree.selection_add(st.name)
         missing = sum(s.required and s.state != "ok" for s in statuses)
         p = self.tm.platform
-        self.summary.configure(text=f"{p.describe()}  |  "
+        esim = self.tm.esim_install()
+        esim_text = f"eSim {esim.version}" if esim.installed else "eSim not installed"
+        profile = self.tm.registry.profile.name if self.tm.registry.profile else "-"
+        self.summary.configure(text=f"{esim_text}  |  profile {profile}  |  {p.describe()}  |  "
                                     + ("all required tools ready" if not missing
                                        else f"{missing} required tool(s) need attention"))
         unsupported = self.tm.unsupported_reason()
@@ -269,10 +272,18 @@ class App:
                    + "".join(f"\n  {i.tool}: {i.installed} -> {i.latest}" for i in infos if i.update_available))
 
     def doctor(self) -> None:
-        self.run_task("Checking dependencies", self.tm.dependency_report, self._show_doctor)
+        self.run_task("Checking dependencies",
+                      lambda: (self.tm.dependency_report(), self.tm.esim_report()), self._show_doctor)
 
-    def _show_doctor(self, rep) -> None:
+    def _show_doctor(self, result) -> None:
+        rep, esim = result
         self.write("-" * 60)
+        self.write(f"eSim: {esim.version or 'unknown version'} at {esim.home}" if esim.installed
+                   else "eSim: not installed for this user yet")
+        for c in esim.problems():
+            self.write(f"{c.status.upper()}: [{c.area}] {c.name}: {c.detail}")
+            if c.fix:
+                self.write(f"    fix: {c.fix}")
         if not rep["problems"]:
             self.write("Doctor: all required tools are ready.")
         for prob in rep["problems"]:

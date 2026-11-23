@@ -12,9 +12,14 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+AUTO_PROFILE = "auto"
+# Used by "auto" when no eSim is installed yet: the current eSim release.
+DEFAULT_PROFILE = "esim-2.5"
+
 DEFAULTS: Dict[str, Any] = {
     # Which eSim release's requirements to check against (see data/profiles/).
-    "profile": "esim-2.5",
+    # "auto" reads the installed eSim's VERSION file and picks the matching one.
+    "profile": AUTO_PROFILE,
     # Order in which package managers are tried on each OS.
     "preferred_managers": {
         "windows": ["winget", "choco"],

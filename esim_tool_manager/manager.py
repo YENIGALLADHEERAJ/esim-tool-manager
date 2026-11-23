@@ -7,17 +7,19 @@ user for confirmation; executing runs the commands and verifies the result.
 
 from __future__ import annotations
 
+import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
-from . import platform_info
+from . import esimcheck, platform_info
 from .actionlog import ActionLog
-from .config import Config
+from .config import AUTO_PROFILE, DEFAULT_PROFILE, Config
 from .detector import Detector, ToolStatus
 from .package_managers import MANAGERS, PackageManager, Pip
-from .registry import Registry, Tool
+from .registry import Registry, Tool, available_profiles
 from .runner import Runner, format_command
 from .version import compare, has_upper_bound, parse_version, satisfies
 
@@ -70,18 +72,59 @@ class ToolManager:
         which: Callable[[str], Optional[str]] = shutil.which,
         detector: Optional[Detector] = None,
         log: Optional[ActionLog] = None,
+        user_home: Optional[Path] = None,
     ):
         self.config = config or Config()
         self.runner = runner or Runner()
         self.platform = platform or platform_info.detect()
-        self.registry = registry or Registry.load(
-            self.config.user_registry, profile=self.config.profile, user_home=self.config.home
-        )
+        self.user_home = Path(user_home) if user_home else Path(os.path.expanduser("~"))
+        self._esim: Optional[esimcheck.EsimInstall] = None
+        self.profile_source = ""
+        if registry is None:
+            profile = self.config.profile
+            if profile == AUTO_PROFILE:
+                profile, self.profile_source = self._auto_profile()
+            registry = Registry.load(self.config.user_registry, profile=profile, user_home=self.config.home)
+        self.registry = registry
         self.log = log or ActionLog(self.config.home)
         self.which = which
         self.detector = detector or Detector(self.runner, self.config, self.platform.system, which=which)
         self._managers: Dict[str, PackageManager] = {}
         self._available: Dict[str, bool] = {}
+
+    # -- eSim installation ---------------------------------------------------
+    def esim_install(self, refresh: bool = False) -> esimcheck.EsimInstall:
+        """The user's eSim installation (cached; ``refresh`` re-reads the files)."""
+        if self._esim is None or refresh:
+            self._esim = esimcheck.inspect(self.user_home)
+        return self._esim
+
+    def _auto_profile(self) -> Tuple[str, str]:
+        names = [p.name for p in available_profiles(self.config.home)]
+        install = self.esim_install()
+        detected = esimcheck.profile_for_version(install.version, names)
+        if detected:
+            return detected, f"auto: matches installed eSim {install.version}"
+        if install.version:
+            return DEFAULT_PROFILE, f"auto: no profile for installed eSim {install.version}, using {DEFAULT_PROFILE}"
+        return DEFAULT_PROFILE, f"auto: eSim not installed yet, using {DEFAULT_PROFILE}"
+
+    def esim_report(self) -> esimcheck.EsimInstall:
+        """eSim health checks plus a check that the active profile fits the installed eSim."""
+        install = esimcheck.inspect(self.user_home)
+        self._esim = install
+        active = self.registry.profile.name if self.registry.profile else None
+        names = [p.name for p in available_profiles(self.config.home)]
+        expected = esimcheck.profile_for_version(install.version, names)
+        if install.version and expected and active and expected != active:
+            install.checks.append(esimcheck.Check(
+                "profile", "profile", "warn",
+                f"installed eSim is {install.version} but the active profile is {active}",
+                "esim-tm config set profile auto"))
+        elif install.version and active:
+            install.checks.append(esimcheck.Check(
+                "profile", "profile", "ok", f"{active} matches installed eSim {install.version}"))
+        return install
 
     # -- package manager selection -----------------------------------------
     def package_manager(self, name: str) -> PackageManager:

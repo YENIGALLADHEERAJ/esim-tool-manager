@@ -71,7 +71,8 @@ def make_manager(tools, responses=None, binaries=None, system="linux", admin=Fal
     detector = Detector(runner, config, system, which=which,
                         isfile=lambda p: p in binaries.values(), glob_fn=lambda _p: [])
     tm = ToolManager(config=config, runner=runner, platform=platform(system, admin),
-                     registry=registry, which=which, detector=detector, log=ActionLog(home))
+                     registry=registry, which=which, detector=detector, log=ActionLog(home),
+                     user_home=home / "user")  # never read the developer's real ~/.esim
     tm.binaries = binaries  # tests mutate this to simulate a finished install
 
     def cleanup():

@@ -9,7 +9,7 @@ import sys
 from typing import List, Optional, Sequence
 
 from . import __version__, envsetup, report
-from .config import Config
+from .config import AUTO_PROFILE, Config
 from .manager import PlanItem, ToolManager
 from .registry import RegistryError, available_profiles
 from .runner import Runner
@@ -66,7 +66,8 @@ def cmd_list(tm: ToolManager, args) -> int:
         rows = [[s.name, s.category, "yes" if s.required else "no", s.version or "-",
                  s.spec or "any", s.state, s.path or s.source or "-"] for s in statuses]
         if tm.registry.profile:
-            print(f"Profile: {tm.registry.profile.name}\n")
+            source = f"  ({tm.profile_source})" if tm.profile_source else ""
+            print(f"Profile: {tm.registry.profile.name}{source}\n")
         print(table(rows, ["TOOL", "CATEGORY", "REQUIRED", "VERSION", "NEEDS", "STATUS", "LOCATION"], 5))
         notes = [s for s in statuses if s.note]
         for s in notes:
@@ -77,9 +78,12 @@ def cmd_list(tm: ToolManager, args) -> int:
 def cmd_doctor(tm: ToolManager, args) -> int:
     p = tm.platform
     report = tm.dependency_report(args.tools)
+    esim = tm.esim_report()
     if args.json:
         emit_json({
             "profile": tm.registry.profile.name if tm.registry.profile else None,
+            "profile_source": tm.profile_source,
+            "esim": _esim_dict(esim),
             "unsupported_os": tm.unsupported_reason(),
             "platform": p.__dict__,
             "package_managers": tm.available_managers(),
@@ -88,9 +92,13 @@ def cmd_doctor(tm: ToolManager, args) -> int:
             "problems": report["problems"],
             "tree": report["tree"],
         })
-        return 0 if report["ok"] and not tm.unsupported_reason() else 1
+        return 0 if report["ok"] and esim.ok and not tm.unsupported_reason() else 1
     profile = tm.registry.profile
     print(f"eSim profile    : {profile.name + ' - ' + profile.description if profile else 'none'}")
+    if tm.profile_source:
+        print(f"                  ({tm.profile_source})")
+    installed = f"{esim.version or 'unknown version'} at {esim.home}" if esim.installed else "not installed"
+    print(f"eSim            : {installed}")
     print(f"System          : {p.describe()}{'  [admin]' if p.is_admin else ''}")
     unsupported = tm.unsupported_reason()
     if unsupported:
@@ -112,9 +120,50 @@ def cmd_doctor(tm: ToolManager, args) -> int:
             if prob["note"]:
                 print(f"      {prob['note']}")
             print(f"      fix: {prob['fix']}")
+    esim_problems = esim.problems()
+    if esim_problems:
+        print("\neSim installation:")
+        _print_checks(esim_problems)
+        print("      (details: esim-tm esim)")
     print("\nResult: " + (paint("all required tools are ready", "ok") if report["ok"]
                           else paint("some required tools need attention", "failed")))
-    return 0 if report["ok"] and not unsupported else 1
+    return 0 if report["ok"] and esim.ok and not unsupported else 1
+
+
+_CHECK_COLORS = {"ok": "ok", "info": "skipped", "warn": "incompatible", "fail": "failed"}
+
+
+def _print_checks(checks) -> None:
+    for c in checks:
+        print(f"  - {paint(c.status.upper(), _CHECK_COLORS[c.status])} [{c.area}] {c.name}: {c.detail}")
+        if c.fix:
+            print(f"      fix: {c.fix}")
+
+
+def _esim_dict(install) -> dict:
+    return {"installed": install.installed, "version": install.version, "home": install.home,
+            "ok": install.ok, "checks": [c.__dict__ for c in install.checks]}
+
+
+def cmd_esim(tm: ToolManager, args) -> int:
+    install = tm.esim_report()
+    if args.json:
+        emit_json(_esim_dict(install))
+        return 0 if install.ok else 1
+    if install.installed:
+        print(f"eSim {install.version or '(unknown version)'} installed at {install.home}")
+    else:
+        print("eSim is not installed for this user.")
+    if tm.registry.profile:
+        source = f" ({tm.profile_source})" if tm.profile_source else ""
+        print(f"Active profile: {tm.registry.profile.name}{source}")
+    print()
+    _print_checks(install.checks)
+    fails = sum(c.status == "fail" for c in install.checks)
+    warns = sum(c.status == "warn" for c in install.checks)
+    print("\nResult: " + (paint("eSim installation looks healthy", "ok") if not fails and not warns
+                          else paint(f"{fails} problem(s), {warns} warning(s)", "failed" if fails else "incompatible")))
+    return 0 if install.ok else 1
 
 
 def _print_tree(name: str, report: dict, prefix: str) -> None:
@@ -212,7 +261,7 @@ def cmd_config(tm: ToolManager, args) -> int:
         return 0
     if args.config_cmd == "set":
         if args.key == "profile":
-            known = [p.name for p in available_profiles(cfg.home)]
+            known = [AUTO_PROFILE] + [p.name for p in available_profiles(cfg.home)]
             if args.value not in known:
                 raise ValueError(f"unknown profile {args.value!r}; available: {', '.join(known)}")
         value = cfg.set(args.key, args.value)
@@ -315,7 +364,11 @@ def cmd_profiles(tm: ToolManager, args) -> int:
                     "active": p.name == active} for p in profiles])
         return 0
     rows = [[("* " if p.name == active else "  ") + p.name, p.description] for p in profiles]
+    rows.append([("> " if tm.config.profile == AUTO_PROFILE else "  ") + AUTO_PROFILE,
+                 "pick the profile matching the installed eSim (default)"])
     print(table(rows, ["PROFILE", "DESCRIPTION"]))
+    if tm.profile_source:
+        print(f"\nActive: {active} ({tm.profile_source})")
     print("\nSwitch with:  esim-tm config set profile <name>   (or --profile <name> for one command)")
     return 0
 
@@ -355,6 +408,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("doctor", parents=[common], help="check dependencies and suggest fixes")
     p.add_argument("tools", nargs="*", help="tools to check (default: all required)")
     p.set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser("esim", parents=[common],
+                       help="check the eSim installation itself (config, paths, workspace, NGHDL)")
+    p.set_defaults(func=cmd_esim)
 
     p = sub.add_parser("install", parents=[common], help="install tools and their dependencies")
     p.add_argument("tools", nargs="*")

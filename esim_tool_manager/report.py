@@ -23,6 +23,7 @@ def build(tm: ToolManager, history: int = 10) -> str:
     profile = tm.registry.profile
     report = tm.dependency_report()
     statuses = tm.statuses()
+    esim = tm.esim_report()
     lines: List[str] = [
         "# eSim environment report",
         "",
@@ -33,7 +34,9 @@ def build(tm: ToolManager, history: int = 10) -> str:
         "",
         "| | |",
         "|---|---|",
-        f"| eSim profile | {_cell(profile.name if profile else None)} |",
+        f"| eSim installed | {_cell(f'{esim.version} at {esim.home}' if esim.installed else 'no')} |",
+        f"| Tool profile | {_cell(profile.name if profile else None)}"
+        f"{_cell(' (' + tm.profile_source + ')') if tm.profile_source else ''} |",
         f"| Operating system | {_cell(p.describe())} |",
         f"| Administrator | {'yes' if p.is_admin else 'no'} |",
         f"| Python (tool manager) | {_cell(p.python)} |",
@@ -60,6 +63,12 @@ def build(tm: ToolManager, history: int = 10) -> str:
             f"| {_cell(st.name)} | {'yes' if st.required else 'no'} | {_cell(st.version)} "
             f"| {_cell(st.spec or 'any')} | **{st.state}** | {_cell(where)} |"
         )
+
+    lines += ["", "## eSim installation", "",
+              "| Area | Check | Status | Detail |", "|---|---|---|---|"]
+    for c in esim.checks:
+        detail = c.detail + (f" (fix: `{c.fix}`)" if c.fix else "")
+        lines.append(f"| {_cell(c.area)} | {_cell(c.name)} | **{c.status}** | {_cell(detail)} |")
 
     lines += ["", "## Problems", ""]
     if report["problems"]:

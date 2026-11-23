@@ -48,6 +48,56 @@ jobs:
       - run: uv run --no-project --python 3.8 python -m unittest discover -s tests -t tests -v
 
   # ---------------------------------------------------------------------------
+  # End-to-end with real eSim: install eSim from FOSSEE/eSim master using
+  # eSim's OWN installer, then check that the tool manager reads that install
+  # correctly (config.ini, paths, NGHDL, version -> profile).
+  # ---------------------------------------------------------------------------
+  real-esim-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - name: Before eSim exists (expect "not installed", profile auto -> esim-2.5)
+        run: |
+          python3 -m esim_tool_manager esim
+          python3 -m esim_tool_manager profiles
+      - name: Fetch eSim (FOSSEE/eSim master)
+        uses: actions/checkout@v7
+        with:
+          repository: FOSSEE/eSim
+          path: eSim
+      - name: Install eSim with its own installer (unattended; answers "n" to optional prompts)
+        working-directory: eSim
+        env:
+          ESIM_NO_FANCY: "1"
+        run: yes n | bash Ubuntu/install-eSim.sh --install
+      - name: eSim installation check must pass
+        run: python3 -m esim_tool_manager esim
+      - name: Auto profile must match the installed eSim version
+        run: |
+          python3 -m esim_tool_manager profiles
+          expected="esim-$(cut -d. -f1,2 eSim/VERSION)"
+          active=$(python3 -m esim_tool_manager doctor --json | python3 -c "import json,sys; print(json.load(sys.stdin)['profile'])")
+          echo "eSim VERSION -> $expected, tool manager chose -> $active"
+          test "$active" = "$expected"
+      - name: Tool status on a real eSim machine
+        run: |
+          python3 -m esim_tool_manager doctor || true
+          python3 -m esim_tool_manager list || true
+      - name: Environment report
+        if: always()
+        run: |
+          python3 -m esim_tool_manager report -o report-real-esim.md || true
+          cat report-real-esim.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: report-real-esim
+          path: |
+            report-real-esim.md
+            ~/eSim-install.log
+
+  # ---------------------------------------------------------------------------
   # Integration: real installs through each OS's package manager, then verify
   # that the manager finds and versions every tool it installed.
   # ---------------------------------------------------------------------------
