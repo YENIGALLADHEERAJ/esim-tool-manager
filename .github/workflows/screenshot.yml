@@ -24,16 +24,27 @@ jobs:
           python3 -m esim_tool_manager config set python "$HOME/esim-venv/bin/python"
 
       - name: Install every tool of the eSim 2.6 profile with the tool manager itself
-        run: python3 -m esim_tool_manager install --missing --optional --yes
+        run: |
+          mkdir -p shots
+          # keep the full output as a file: the last lines are the per-tool result table
+          python3 -m esim_tool_manager install --missing --optional --yes > shots/install.log 2>&1 || echo "install exited with $?"
+          echo "----- result table -----"
+          tail -n 25 shots/install.log
 
       - name: Every row must be green (fails otherwise, so the picture cannot lie)
         run: |
-          python3 -m esim_tool_manager list
+          python3 -m esim_tool_manager list | tee shots/list.txt
           python3 -m esim_tool_manager list --json | python3 .github/scripts/assert_tools.py
+
+      - name: Keep the logs when something is not green
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: install-logs
+          path: shots/
 
       - name: Screenshot the GUI
         run: |
-          mkdir -p shots
           Xvfb :99 -screen 0 1180x760x24 &
           export DISPLAY=:99
           sleep 3
