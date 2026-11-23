@@ -8,6 +8,7 @@ shape into the app home directory. Entries are merged by ``name``.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
@@ -41,6 +42,9 @@ class Tool:
     platforms: List[str] = field(default_factory=list)
     # Version to install when the package manager's latest falls outside version_spec.
     recommended_version: str = ""
+    # Builds that run but cannot work with eSim, recognised from the version
+    # output: [{"regex": "mcode", "reason": "..."}] marks the tool incompatible.
+    reject_patterns: List[Dict[str, str]] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: dict) -> "Tool":
@@ -57,6 +61,17 @@ class Tool:
             raise RegistryError(f"tool {tool.name!r}: {exc}") from exc
         if tool.kind not in ("system", "python"):
             raise RegistryError(f"tool {tool.name!r}: kind must be 'system' or 'python'")
+        for pattern in tool.reject_patterns:
+            if not isinstance(pattern, dict) or "regex" not in pattern:
+                raise RegistryError(f"tool {tool.name!r}: reject_patterns entries need a 'regex'")
+            try:
+                re.compile(pattern["regex"])
+            except re.error as exc:
+                raise RegistryError(f"tool {tool.name!r}: bad reject regex: {exc}") from exc
+        try:
+            re.compile(tool.version_regex)
+        except re.error as exc:
+            raise RegistryError(f"tool {tool.name!r}: bad version_regex: {exc}") from exc
         if tool.recommended_version and not satisfies(tool.recommended_version, tool.version_spec):
             raise RegistryError(
                 f"tool {tool.name!r}: recommended_version {tool.recommended_version} "

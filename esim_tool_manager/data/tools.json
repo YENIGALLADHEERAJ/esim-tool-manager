@@ -56,6 +56,12 @@
       "version_args": ["--version"],
       "version_regex": "GHDL\\s+(\\d+(?:\\.\\d+)*)",
       "version_spec": ">=1.0",
+      "reject_patterns": [
+        {
+          "regex": "mcode",
+          "reason": "this ghdl uses the mcode backend, which cannot link the NGHDL socket server; install ghdl-llvm (or ghdl-gcc)"
+        }
+      ],
       "packages": {"apt": "ghdl-llvm"},
       "manual_url": "https://github.com/ghdl/ghdl/releases (Windows: MSYS2 package mingw-w64-x86_64-ghdl-llvm)",
       "depends_on": []

@@ -98,10 +98,19 @@ class Detector:
                     return found, "search path"
         return None, ""
 
-    def binary_version(self, tool: Tool, path: str) -> Optional[str]:
+    def probe(self, tool: Tool, path: str) -> Tuple[Optional[str], Optional[str]]:
+        """Run the tool's version command. Returns (version, rejection reason)."""
         result = self.runner.run([path] + tool.version_args, timeout=self.config.version_timeout)
         match = re.search(tool.version_regex, result.output, re.IGNORECASE | re.MULTILINE)
-        return match.group(1) if match else None
+        rejected = next(
+            (p.get("reason") or f"output matches {p['regex']!r}" for p in tool.reject_patterns
+             if re.search(p["regex"], result.output, re.IGNORECASE | re.MULTILINE)),
+            None,
+        )
+        return (match.group(1) if match else None), rejected
+
+    def binary_version(self, tool: Tool, path: str) -> Optional[str]:
+        return self.probe(tool, path)[0]
 
     # -- full status -------------------------------------------------------
     def status(self, tool: Tool, manager: Optional[PackageManager]) -> ToolStatus:
@@ -111,6 +120,7 @@ class Detector:
             installed=False, version=None, path=None, spec=spec, compatible=None,
         )
         package = tool.package_for(manager.name) if manager else None
+        rejected: Optional[str] = None
 
         if tool.kind == "python":
             if manager and package:
@@ -121,7 +131,7 @@ class Detector:
             status.path, status.source = self.locate(tool)
             status.installed = status.path is not None
             if status.path:
-                status.version = self.binary_version(tool, status.path)
+                status.version, rejected = self.probe(tool, status.path)
             # Fall back to the package database: covers tools whose binary
             # does not report a version, or that are installed but not on PATH.
             if status.version is None and manager and package:
@@ -133,7 +143,10 @@ class Detector:
                         status.source = f"{manager.name} (not on PATH)"
                         status.note = "installed but not on PATH; run 'env' to fix"
 
-        if status.installed and status.version:
+        if status.installed and rejected:
+            status.compatible = False
+            status.note = rejected
+        elif status.installed and status.version:
             status.compatible = satisfies(status.version, spec)
             if not status.compatible:
                 status.note = f"version {status.version} does not satisfy {spec}"

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -22,13 +23,25 @@ class ActionLog:
         self.dir = Path(home) / "logs"
         self.dir.mkdir(parents=True, exist_ok=True)
         self.history = self.dir / "history.jsonl"
-        self.logger = logging.getLogger(LOGGER_NAME)
+        log_file = os.path.abspath(str(self.dir / "tool-manager.log"))
+        # One logger per log file: two homes (tests, GUI profile switches)
+        # must never write into each other's files.
+        self.logger = logging.getLogger(f"{LOGGER_NAME}[{log_file}]")
         self.logger.setLevel(logging.DEBUG)
-        log_file = str(self.dir / "tool-manager.log")
-        if not any(getattr(h, "baseFilename", None) == log_file for h in self.logger.handlers):
-            handler = RotatingFileHandler(log_file, maxBytes=512_000, backupCount=3, encoding="utf-8")
-            handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-            self.logger.addHandler(handler)
+        self.logger.propagate = False
+        existing = [h for h in self.logger.handlers if getattr(h, "baseFilename", None) == log_file]
+        if existing:
+            self.handler = existing[0]
+        else:
+            self.handler = RotatingFileHandler(log_file, maxBytes=512_000, backupCount=3,
+                                               encoding="utf-8", delay=True)
+            self.handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+            self.logger.addHandler(self.handler)
+
+    def close(self) -> None:
+        """Release the log file (needed before deleting the app home on Windows)."""
+        self.logger.removeHandler(self.handler)
+        self.handler.close()
 
     def record(self, action: str, tool: Optional[str], status: str, detail: str = "") -> None:
         entry = {

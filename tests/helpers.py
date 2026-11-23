@@ -1,5 +1,7 @@
 """Test doubles: a scripted command runner and a fake filesystem lookup."""
 
+import atexit
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -17,8 +19,20 @@ class FakeRunner(Runner):
 
     def __init__(self, responses=None, dry_run=False):
         super().__init__(dry_run=dry_run, echo=lambda _msg: None)
-        self.responses = dict(responses or {})
+        self.responses = {("apt-get", "update"): Result(0), **dict(responses or {})}
         self.mutations = []
+
+    @staticmethod
+    def core(cmd):
+        """Strip privilege/env wrappers: sudo env DEBIAN_FRONTEND=x apt-get ... -> apt-get ..."""
+        cmd = list(cmd)
+        while cmd and cmd[0] in ("sudo", "pkexec"):
+            cmd = cmd[1:]
+        if cmd and cmd[0] == "env":
+            cmd = cmd[1:]
+            while cmd and "=" in cmd[0]:
+                cmd = cmd[1:]
+        return cmd
 
     def run(self, cmd, timeout=60, mutating=False):
         cmd = list(cmd)
@@ -27,9 +41,10 @@ class FakeRunner(Runner):
             self.mutations.append(cmd)
             if self.dry_run:
                 return Result(0)
+        key = self.core(cmd)
         best = None
         for prefix, result in self.responses.items():
-            if tuple(cmd[: len(prefix)]) == prefix and (best is None or len(prefix) > len(best[0])):
+            if tuple(key[: len(prefix)]) == prefix and (best is None or len(prefix) > len(best[0])):
                 best = (prefix, result)
         if best:
             result = best[1]
@@ -58,4 +73,10 @@ def make_manager(tools, responses=None, binaries=None, system="linux", admin=Fal
     tm = ToolManager(config=config, runner=runner, platform=platform(system, admin),
                      registry=registry, which=which, detector=detector, log=ActionLog(home))
     tm.binaries = binaries  # tests mutate this to simulate a finished install
+
+    def cleanup():
+        tm.log.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+    atexit.register(cleanup)
     return tm

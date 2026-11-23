@@ -2,12 +2,14 @@ import contextlib
 import io
 import json
 import os
+import sys
 import unittest
+from unittest import mock
 
 from esim_tool_manager import cli, envsetup
 from esim_tool_manager.config import Config
 from esim_tool_manager.package_managers import Apt, Choco, Winget
-from esim_tool_manager.runner import Result
+from esim_tool_manager.runner import Result, Runner
 
 from helpers import FakeRunner, make_manager
 
@@ -129,7 +131,18 @@ class ExecuteTests(unittest.TestCase):
         results = tm.execute(tm.plan_install(["verilator"]))
         self.assertEqual([r.status for r in results], ["failed", "skipped"])
         self.assertIn("E: broken packages", results[0].detail)
-        self.assertEqual(len(tm.runner.mutations), 1)  # verilator was never attempted
+        installs = [c for c in tm.runner.mutations if "install" in c]
+        self.assertEqual(len(installs), 1)  # verilator was never attempted
+
+    def test_package_index_refreshed_once_before_installs(self):
+        tm = make_manager(TOOLS, binaries=APT, responses={("apt-get", "install"): Result(0)})
+        tm.execute(tm.plan_install(["verilator"]))  # make + verilator: two installs
+        cores = [FakeRunner.core(c)[:2] for c in tm.runner.mutations]
+        self.assertEqual(cores[0], ["apt-get", "update"])
+        self.assertEqual(cores.count(["apt-get", "update"]), 1)
+        self.assertEqual(cores.count(["apt-get", "install"]), 2)
+        # Every apt command runs non-interactively.
+        self.assertTrue(all("DEBIAN_FRONTEND=noninteractive" in c for c in tm.runner.mutations))
 
     def test_dry_run_changes_nothing(self):
         tm = make_manager(TOOLS, binaries=APT, dry_run=True)
@@ -161,7 +174,86 @@ class UpdateTests(unittest.TestCase):
         self.assertIn("pinned", info.note)
 
 
+class HardeningTests(unittest.TestCase):
+    def test_apt_resolves_full_debian_version(self):
+        madison = ("   kicad | 8.0.9+dfsg-1 | http://archive.ubuntu.com plucky/universe\n"
+                   "   kicad | 8.0.8+dfsg-1 | http://ppa.launchpad.net noble/main\n")
+        tm = make_manager(TOOLS, binaries=APT, responses={("apt-cache", "madison"): Result(0, madison)},
+                          config_data={"pins": {"kicad": "8.0.8"}})
+        [item] = tm.plan_install(["kicad"])
+        self.assertEqual(FakeRunner.core(item.command)[-1], "kicad=8.0.8+dfsg-1")
+
+    def test_brew_cannot_install_exact_versions(self):
+        tm = make_manager([dict(KICAD, packages={"brew": "kicad"})], system="darwin",
+                          binaries={"brew": "/opt/homebrew/bin/brew"},
+                          config_data={"pins": {"kicad": "8.0.8"}})
+        [item] = tm.plan_install(["kicad"])
+        self.assertEqual(item.command, ["brew", "install", "kicad"])
+        self.assertIn("cannot install version 8.0.8", item.reason)
+
+    def test_reject_pattern_marks_mcode_ghdl_incompatible(self):
+        ghdl = {"name": "ghdl", "executables": ["ghdl"], "version_regex": r"GHDL\s+(\d+(?:\.\d+)*)",
+                "reject_patterns": [{"regex": "mcode", "reason": "mcode backend cannot link NGHDL"}],
+                "packages": {"apt": "ghdl-llvm"}}
+        mcode = make_manager([ghdl], binaries={"ghdl": "/usr/bin/ghdl", **APT},
+                             responses={("/usr/bin/ghdl",): Result(0, "GHDL 4.1.0\n mcode JIT code generator")})
+        llvm = make_manager([ghdl], binaries={"ghdl": "/usr/bin/ghdl"},
+                            responses={("/usr/bin/ghdl",): Result(0, "GHDL 4.1.0\n llvm 18.1 code generator")})
+        bad = mcode.status(mcode.registry.get("ghdl"))
+        self.assertEqual((bad.state, bad.note), ("incompatible", "mcode backend cannot link NGHDL"))
+        self.assertEqual(llvm.status(llvm.registry.get("ghdl")).state, "ok")
+        [item] = mcode.plan_install(["ghdl"])
+        self.assertEqual(FakeRunner.core(item.command), ["apt-get", "install", "-y", "ghdl-llvm"])
+
+    def test_pip_queries_all_packages_in_one_process(self):
+        listing = json.dumps({"numpy": "2.1.0", "PyQt6_sip": "13.8", "watchdog": "4.0.2"})
+        tools = [{"name": n, "kind": "python", "packages": {"pip": n}}
+                 for n in ("numpy", "pyqt6-sip", "watchdog", "volare")]
+        tm = make_manager(tools, config_data={"python": "py"},
+                          responses={("py", "-m", "pip", "--version"): Result(0, "pip 24"),
+                                     ("py", "-c"): Result(0, listing)})
+        found = {s.name: s.version for s in tm.statuses()}
+        self.assertEqual(found, {"numpy": "2.1.0", "pyqt6-sip": "13.8", "watchdog": "4.0.2", "volare": None})
+        listings = [c for c in tm.runner.history if c[:2] == ["py", "-c"]]
+        self.assertEqual(len(listings), 1)
+
+    def test_parallel_detection_keeps_order(self):
+        tools = [{"name": f"t{i}", "executables": [f"t{i}"]} for i in range(12)]
+        tm = make_manager(tools)
+        self.assertEqual([s.name for s in tm.statuses()], [f"t{i}" for i in range(12)])
+
+
+class RunnerTests(unittest.TestCase):
+    def test_streams_output_and_keeps_failure_tail(self):
+        lines = []
+        runner = Runner(echo=lambda _m: None, on_output=lines.append)
+        script = "import sys; print('step 1'); print('progress 10%\\rprogress 100%'); sys.exit(3)"
+        result = runner.run([sys.executable, "-c", script], mutating=True)
+        self.assertEqual(result.returncode, 3)
+        self.assertEqual(lines, ["step 1", "progress 100%"])
+        self.assertIn("progress 100%", result.stderr)
+
+    def test_missing_program(self):
+        result = Runner(echo=lambda _m: None).run(["definitely-not-a-real-program-xyz"])
+        self.assertEqual(result.returncode, 127)
+
+
 class PackageManagerParsingTests(unittest.TestCase):
+    def test_apt_privilege_escalation_choice(self):
+        tools = {"sudo": "/usr/bin/sudo", "pkexec": "/usr/bin/pkexec"}
+        apt = Apt(FakeRunner(), which=tools.get)
+        cases = [  # (stdin is a tty, DISPLAY set, expected escalation)
+            (True, True, "sudo"),     # terminal on a desktop
+            (False, False, "sudo"),   # CI runner / SSH without a tty
+            (False, True, "pkexec"),  # GUI launched from the desktop
+        ]
+        for tty, display, expected in cases:
+            env = {"DISPLAY": ":0"} if display else {}
+            with mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda t=tty: t)), \
+                    mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch("os.geteuid", create=True, return_value=1000):
+                self.assertEqual(apt.install_cmd("ngspice")[0], expected, (tty, display))
+
     def test_apt_no_candidate(self):
         runner = FakeRunner({("apt-cache",): Result(0, "foo:\n  Candidate: (none)\n")})
         self.assertIsNone(Apt(runner, which=lambda _: None).latest_version("foo"))

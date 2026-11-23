@@ -13,10 +13,11 @@ import os
 import re
 import shutil
 import sys
+import threading
 from typing import Callable, Dict, List, Optional, Type
 
 from .runner import Runner
-from .version import to_pip_spec
+from .version import compare, parse_version, to_pip_spec
 
 Which = Callable[[str], Optional[str]]
 
@@ -25,6 +26,8 @@ class PackageManager:
     name = ""
     executable = ""
     needs_admin = False
+    # False when the manager can only install its current version (Homebrew).
+    supports_exact_versions = True
 
     def __init__(self, runner: Runner, which: Which = shutil.which):
         self.runner = runner
@@ -32,6 +35,17 @@ class PackageManager:
 
     def available(self) -> bool:
         return self.which(self.executable) is not None
+
+    def refresh_cmd(self) -> Optional[List[str]]:
+        """Command that refreshes the package index before installing, if any."""
+        return None
+
+    def resolve_version(self, package: str, version: str) -> str:
+        """Map a plain version ("8.0.8") to the manager's own spelling of it."""
+        return version
+
+    def invalidate(self) -> None:
+        """Forget cached query results (called after installs)."""
 
     def install_cmd(self, package: str, version: Optional[str] = None) -> List[str]:
         """Command that installs ``package`` (at exactly ``version`` if given).
@@ -61,16 +75,45 @@ class Apt(PackageManager):
     executable = "apt-get"
     needs_admin = True
 
-    def _sudo(self) -> List[str]:
+    def _prefix(self) -> List[str]:
+        """Privilege escalation plus a non-interactive frontend.
+
+        ``sudo`` asks for a password in the terminal. With no terminal (the
+        GUI) ``pkexec`` shows a graphical password prompt instead. ``env`` sets
+        DEBIAN_FRONTEND even though sudo resets the environment, so package
+        configuration never stops to ask questions.
+        """
         is_root = hasattr(os, "geteuid") and os.geteuid() == 0
-        return [] if is_root or not self.which("sudo") else ["sudo"]
+        has_tty = sys.stdin is not None and sys.stdin.isatty()
+        desktop = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        if is_root:
+            escalate: List[str] = []
+        elif not has_tty and desktop and self.which("pkexec"):
+            escalate = ["pkexec"]  # GUI without a terminal: graphical password prompt
+        else:
+            # Terminals, CI runners (passwordless sudo), SSH sessions.
+            escalate = ["sudo"] if self.which("sudo") else []
+        return escalate + ["env", "DEBIAN_FRONTEND=noninteractive"]
+
+    def refresh_cmd(self):
+        return self._prefix() + ["apt-get", "update"]
+
+    def resolve_version(self, package, version):
+        """apt needs the full Debian version: 8.0.8 -> 8.0.8+dfsg-1."""
+        out = self._query(["apt-cache", "madison", package])
+        for line in out.splitlines():
+            parts = [p.strip() for p in line.split("|")]
+            if len(parts) >= 2 and parts[1] and parse_version(parts[1]) is not None:
+                if compare(parts[1], version) == 0:
+                    return parts[1]
+        return version
 
     def install_cmd(self, package, version=None):
         target = f"{package}={version}" if version else package
-        return self._sudo() + ["apt-get", "install", "-y", target]
+        return self._prefix() + ["apt-get", "install", "-y", target]
 
     def upgrade_cmd(self, package):
-        return self._sudo() + ["apt-get", "install", "--only-upgrade", "-y", package]
+        return self._prefix() + ["apt-get", "install", "--only-upgrade", "-y", package]
 
     def latest_version(self, package):
         out = self._query(["apt-cache", "policy", package])
@@ -87,9 +130,10 @@ class Apt(PackageManager):
 class Brew(PackageManager):
     name = "brew"
     executable = "brew"
+    supports_exact_versions = False  # only versioned formulae like python@3.12 exist
 
     def install_cmd(self, package, version=None):
-        return ["brew", "install", f"{package}@{version}" if version else package]
+        return ["brew", "install", package]
 
     def upgrade_cmd(self, package):
         return ["brew", "upgrade", package]
@@ -178,9 +222,27 @@ class Pip(PackageManager):
 
     name = "pip"
 
+    # Lists every installed distribution in ONE interpreter start-up, instead
+    # of one subprocess per package.
+    _LIST_CODE = (
+        "import json, importlib.metadata as m\n"
+        "print(json.dumps({(d.metadata['Name'] or ''): d.version for d in m.distributions()}))\n"
+    )
+
     def __init__(self, runner: Runner, which: Which = shutil.which, python: Optional[str] = None):
         super().__init__(runner, which)
         self.python = python or sys.executable
+        self._installed: Optional[Dict[str, str]] = None
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def normalize(name: str) -> str:
+        """PEP 503 name normalisation: "PyQt6_sip" == "pyqt6-sip"."""
+        return re.sub(r"[-_.]+", "-", name).lower()
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._installed = None
 
     def available(self) -> bool:
         return self.runner.run([self.python, "-m", "pip", "--version"], timeout=60).ok
@@ -200,14 +262,19 @@ class Pip(PackageManager):
         match = re.search(r"\(([^)]+)\)", out)
         return match.group(1) if match else None
 
+    def installed_versions(self) -> Dict[str, str]:
+        with self._lock:
+            if self._installed is None:
+                out = self._query([self.python, "-c", self._LIST_CODE], timeout=60)
+                try:
+                    raw = json.loads(out or "{}")
+                except json.JSONDecodeError:
+                    raw = {}
+                self._installed = {self.normalize(k): v for k, v in raw.items() if k}
+            return self._installed
+
     def installed_version(self, package):
-        code = (
-            "import importlib.metadata as m, sys\n"
-            "try:\n    print(m.version(sys.argv[1]))\n"
-            "except m.PackageNotFoundError:\n    pass\n"
-        )
-        out = self._query([self.python, "-c", code, package], timeout=60).strip()
-        return out or None
+        return self.installed_versions().get(self.normalize(package))
 
 
 MANAGERS: Dict[str, Type[PackageManager]] = {

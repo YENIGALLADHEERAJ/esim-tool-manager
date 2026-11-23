@@ -8,6 +8,7 @@ user for confirmation; executing runs the commands and verifies the result.
 from __future__ import annotations
 
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -19,6 +20,8 @@ from .package_managers import MANAGERS, PackageManager, Pip
 from .registry import Registry, Tool
 from .runner import Runner, format_command
 from .version import compare, has_upper_bound, parse_version, satisfies
+
+MAX_WORKERS = 8
 
 
 @dataclass
@@ -95,9 +98,11 @@ class ToolManager:
             self._available[name] = self.package_manager(name).available()
         return self._available[name]
 
+    def _candidate_managers(self, tool: Tool) -> List[str]:
+        return ["pip"] if tool.kind == "python" else self.config.managers_for(self.platform.system)
+
     def manager_for(self, tool: Tool) -> Optional[PackageManager]:
-        candidates = ["pip"] if tool.kind == "python" else self.config.managers_for(self.platform.system)
-        for name in candidates:
+        for name in self._candidate_managers(tool):
             if name in MANAGERS and tool.package_for(name) and self.is_available(name):
                 return self.package_manager(name)
         return None
@@ -123,14 +128,28 @@ class ToolManager:
         return self.detector.status(tool, self.manager_for(tool))
 
     def statuses(self, names: Optional[Iterable[str]] = None) -> List[ToolStatus]:
-        return [self.status(t) for t in self.tools(names)]
+        return self._status_all(self.tools(names))
+
+    def _status_all(self, tools: List[Tool]) -> List[ToolStatus]:
+        """Detect tools concurrently; results keep the input order.
+
+        Detection is dominated by waiting on subprocesses ("kicad-cli
+        --version", "winget list", ...), so threads cut ``list`` / ``doctor``
+        time roughly by the number of tools.
+        """
+        if len(tools) <= 1:
+            return [self.status(t) for t in tools]
+        for name in {n for t in tools for n in self._candidate_managers(t)}:
+            self.is_available(name)  # warm the cache once, not per thread
+        with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(tools))) as pool:
+            return list(pool.map(self.status, tools))
 
     # -- dependency checker ------------------------------------------------
     def dependency_report(self, names: Optional[Iterable[str]] = None) -> dict:
         """Check ``names`` (default: required tools) and everything they depend on."""
         roots = list(names) if names else [t.name for t in self.tools() if t.required]
         order = self.registry.resolve(roots)
-        statuses = {name: self.status(self.registry.get(name)) for name in order}
+        statuses = dict(zip(order, self._status_all([self.registry.get(n) for n in order])))
         problems = []
         for name in order:
             st = statuses[name]
@@ -163,11 +182,13 @@ class ToolManager:
     def plan_install(self, names: Iterable[str], version: Optional[str] = None,
                      force: bool = False) -> List[PlanItem]:
         requested = [self.registry.get(n).name for n in names]
+        order = self.registry.resolve(requested)
+        found = dict(zip(order, self._status_all([self.registry.get(n) for n in order])))
         plan = []
-        for name in self.registry.resolve(requested):
+        for name in order:
             tool = self.registry.get(name)
             is_requested = name in requested
-            st = self.status(tool)
+            st = found[name]
             target = (version if is_requested and version else None) or self.config.pins.get(name)
             if st.state == "ok" and not force and (not target or compare(st.version, target) == 0):
                 plan.append(PlanItem(name, "skip", f"already installed ({st.version})", requested=is_requested))
@@ -212,6 +233,11 @@ class ToolManager:
             if not version:
                 version, note = self._choose_version(tool, mgr, pkg, spec)
                 reason += note
+            if version and not mgr.supports_exact_versions:
+                reason += f"; {mgr.name} cannot install version {version}, installing its current version"
+                version = None
+            if version:
+                version = mgr.resolve_version(pkg, version)
             cmd = mgr.install_cmd(pkg, version)
         if version:
             reason += f", target version {version}"
@@ -239,6 +265,7 @@ class ToolManager:
     def execute(self, plan: List[PlanItem], timeout: float = 3600) -> List[ActionResult]:
         results: List[ActionResult] = []
         failed: set = set()
+        self._refresh_indexes(plan)
         for item in plan:
             tool = self.registry.get(item.tool)
             broken = [d for d in tool.depends_on if d in failed]
@@ -263,14 +290,30 @@ class ToolManager:
     def _is_hard_requirement(item: PlanItem, tool: Tool) -> bool:
         return item.requested or tool.required
 
+    def _refresh_indexes(self, plan: List[PlanItem]) -> None:
+        """Refresh each package manager's index once before its first install.
+
+        A stale apt index is the most common cause of "Unable to locate
+        package" / 404 errors on fresh machines and CI runners.
+        """
+        for name in dict.fromkeys(i.manager for i in plan if i.runnable and i.manager):
+            cmd = self.package_manager(name).refresh_cmd()
+            if not cmd:
+                continue
+            outcome = self.runner.run(cmd, timeout=900, mutating=True)
+            status = "dry-run" if self.runner.dry_run else ("done" if outcome.ok else "failed")
+            self.log.record("refresh", name, status, _last_lines(outcome.stderr))
+
     def _run_item(self, item: PlanItem, tool: Tool, timeout: float) -> ActionResult:
         outcome = self.runner.run(item.command, timeout=timeout, mutating=True)
         if self.runner.dry_run:
             return ActionResult(item.tool, "dry-run", item.describe_command())
         if not outcome.ok:
-            detail = outcome.stderr.strip() or f"exit code {outcome.returncode}"
+            detail = _last_lines(outcome.stderr) or f"exit code {outcome.returncode}"
             return ActionResult(item.tool, "failed", detail)
         self._available.clear()
+        for mgr in self._managers.values():
+            mgr.invalidate()
         after = self.status(tool)
         if after.state == "ok":
             return ActionResult(item.tool, "done", f"now at {after.version}")
@@ -281,29 +324,34 @@ class ToolManager:
 
     # -- updates -------------------------------------------------------------
     def check_updates(self, names: Optional[Iterable[str]] = None) -> List[UpdateInfo]:
-        infos = []
-        for tool in self.tools(names):
-            st = self.status(tool)
-            mgr = self.manager_for(tool)
-            if not st.installed:
-                infos.append(UpdateInfo(tool.name, None, None, mgr and mgr.name, False, "not installed"))
-                continue
-            if mgr is None:
-                infos.append(UpdateInfo(tool.name, st.version, None, None, False,
-                                        "no supported package manager to query"))
-                continue
-            latest = mgr.latest_version(tool.package_for(mgr.name))
-            pinned = self.config.pins.get(tool.name)
-            available = bool(
-                latest and st.version and parse_version(latest) and compare(latest, st.version) > 0
-            )
-            note = ""
-            if pinned and available:
-                available, note = False, f"pinned to {pinned}"
-            elif available and not satisfies(latest, tool.version_spec):
-                # Never "update" a tool out of the range this eSim release supports.
-                available, note = False, f"{latest} is newer but outside {tool.version_spec}"
-            elif latest is None:
-                note = "could not query latest version"
-            infos.append(UpdateInfo(tool.name, st.version, latest, mgr.name, available, note))
-        return infos
+        tools = self.tools(names)
+        statuses = self._status_all(tools)
+        with ThreadPoolExecutor(max_workers=max(1, min(MAX_WORKERS, len(tools)))) as pool:
+            return list(pool.map(self._update_info, tools, statuses))
+
+    def _update_info(self, tool: Tool, st: ToolStatus) -> UpdateInfo:
+        mgr = self.manager_for(tool)
+        if not st.installed:
+            return UpdateInfo(tool.name, None, None, mgr and mgr.name, False, "not installed")
+        if mgr is None:
+            return UpdateInfo(tool.name, st.version, None, None, False,
+                              "no supported package manager to query")
+        latest = mgr.latest_version(tool.package_for(mgr.name))
+        pinned = self.config.pins.get(tool.name)
+        available = bool(
+            latest and st.version and parse_version(latest) and compare(latest, st.version) > 0
+        )
+        note = ""
+        if pinned and available:
+            available, note = False, f"pinned to {pinned}"
+        elif available and not satisfies(latest, tool.version_spec):
+            # Never "update" a tool out of the range this eSim release supports.
+            available, note = False, f"{latest} is newer but outside {tool.version_spec}"
+        elif latest is None:
+            note = "could not query latest version"
+        return UpdateInfo(tool.name, st.version, latest, mgr.name, available, note)
+
+
+def _last_lines(text: str, count: int = 3) -> str:
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    return " | ".join(lines[-count:])

@@ -1,0 +1,134 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff
+      - run: ruff check .
+
+  unit-tests:
+    name: unit tests (${{ matrix.os }}, py${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.12"]
+        include:
+          - os: ubuntu-latest
+            python: "3.8"   # oldest supported version
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Unit tests (fakes only, nothing is installed)
+        run: python -m unittest discover -s tests -t tests -v
+      - name: Package installs and runs
+        run: |
+          pip install .
+          esim-tm --version
+          esim-tm profiles
+
+  # ---------------------------------------------------------------------------
+  # Integration: real installs through each OS's package manager, then verify
+  # that the manager finds and versions every tool it installed.
+  # ---------------------------------------------------------------------------
+  integration-ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Doctor on a fresh machine (reports what is missing)
+        run: python -m esim_tool_manager doctor || true
+      - name: Install with apt + pip (eSim 2.5 profile)
+        run: >
+          python -m esim_tool_manager install --yes
+          ngspice verilator iverilog ghdl xterm PyQt5 numpy matplotlib psutil watchdog
+      - name: Verify every tool is detected with a compatible version
+        run: >
+          python -m esim_tool_manager list --json
+          ngspice verilator make g++ iverilog ghdl xterm PyQt5 numpy matplotlib psutil watchdog
+          | python .github/scripts/assert_tools.py
+      - name: Doctor must now pass for the installed tools
+        run: python -m esim_tool_manager doctor ngspice verilator iverilog ghdl xterm
+      - name: eSim 2.6 needs ngspice >= 45 (expected to flag Ubuntu's apt ngspice)
+        run: python -m esim_tool_manager doctor ngspice --profile esim-2.6 || true
+      - name: Update check
+        run: python -m esim_tool_manager outdated
+      - name: Environment scripts
+        run: |
+          python -m esim_tool_manager env
+          cat ~/.esim-tool-manager/esim-env.sh
+      - name: KiCad plan for eSim 2.6 (dry run)
+        run: python -m esim_tool_manager install kicad --dry-run --profile esim-2.6
+      - name: Environment report
+        run: |
+          python -m esim_tool_manager report -o report-ubuntu.md
+          cat report-ubuntu.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report-ubuntu
+          path: |
+            report-ubuntu.md
+            ~/.esim-tool-manager/logs/
+
+  integration-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Use Chocolatey (preinstalled on GitHub's Windows runners)
+        run: python -m esim_tool_manager config set preferred_managers.windows '["choco"]'
+      - name: Install ngspice with Chocolatey
+        run: python -m esim_tool_manager install ngspice --yes
+      - name: Verify
+        run: python -m esim_tool_manager list --json ngspice | python .github/scripts/assert_tools.py
+      - name: Doctor
+        run: python -m esim_tool_manager doctor ngspice
+      - name: KiCad plan for eSim 2.6 (dry run, must pick 9.x not 10.x)
+        run: python -m esim_tool_manager install kicad --dry-run --profile esim-2.6
+      - name: Environment report
+        run: |
+          python -m esim_tool_manager report -o report-windows.md
+          Get-Content report-windows.md | Add-Content $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report-windows
+          path: report-windows.md
+
+  integration-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install with Homebrew
+        run: python -m esim_tool_manager install ngspice verilator --yes
+      - name: Verify
+        run: >
+          python -m esim_tool_manager list --json ngspice verilator make g++
+          | python .github/scripts/assert_tools.py
+      - name: Environment report
+        run: |
+          python -m esim_tool_manager report -o report-macos.md
+          cat report-macos.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report-macos
+          path: report-macos.md

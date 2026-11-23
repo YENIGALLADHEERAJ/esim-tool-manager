@@ -14,8 +14,18 @@ dependencies = []  # standard library only
 [project.scripts]
 esim-tm = "esim_tool_manager.cli:main"
 
+[project.gui-scripts]
+esim-tm-gui = "esim_tool_manager.gui:main"
+
 [tool.setuptools]
 packages = ["esim_tool_manager"]
 
+[tool.ruff]
+line-length = 120
+target-version = "py38"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+
 [tool.setuptools.package-data]
-esim_tool_manager = ["data/*.json"]
+esim_tool_manager = ["data/*.json", "data/profiles/*.json"]

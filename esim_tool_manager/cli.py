@@ -8,7 +8,7 @@ import os
 import sys
 from typing import List, Optional, Sequence
 
-from . import __version__, envsetup
+from . import __version__, envsetup, report
 from .config import Config
 from .manager import PlanItem, ToolManager
 from .registry import RegistryError, available_profiles
@@ -286,6 +286,27 @@ def cmd_log(tm: ToolManager, args) -> int:
     return 0
 
 
+def cmd_report(tm: ToolManager, args) -> int:
+    text = report.build(tm)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        print(f"Report written to {args.output}")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def cmd_gui(tm: ToolManager, args) -> int:
+    try:
+        from . import gui
+    except ImportError as exc:  # e.g. python3-tk not installed on Linux
+        print(f"error: the GUI needs Tkinter ({exc}). On Ubuntu: sudo apt install python3-tk",
+              file=sys.stderr)
+        return 1
+    return gui.main(tm.config)
+
+
 def cmd_profiles(tm: ToolManager, args) -> int:
     active = tm.registry.profile.name if tm.registry.profile else None
     profiles = available_profiles(tm.config.home)
@@ -376,6 +397,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("log", parents=[common], help="show recent actions")
     p.add_argument("-n", type=int, default=20, help="number of entries (default 20)")
     p.set_defaults(func=cmd_log)
+
+    p = sub.add_parser("report", parents=[common],
+                       help="write a Markdown environment report (for bug reports)")
+    p.add_argument("-o", "--output", help="file to write (default: print)")
+    p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("gui", parents=[common], help="open the graphical interface")
+    p.set_defaults(func=cmd_gui)
 
     p = sub.add_parser("profiles", parents=[common], help="list eSim release profiles")
     p.set_defaults(func=cmd_profiles)
