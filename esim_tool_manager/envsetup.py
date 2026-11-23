@@ -79,7 +79,9 @@ def render_ps1(env: EnvSpec) -> str:
 def write_scripts(home: Path, env: EnvSpec) -> Dict[str, Path]:
     home.mkdir(parents=True, exist_ok=True)
     paths = {"sh": home / "esim-env.sh", "ps1": home / "esim-env.ps1"}
-    paths["sh"].write_text(render_sh(env), encoding="utf-8", newline="\n")
+    # open(newline=...) rather than Path.write_text(newline=...), which needs Python 3.10+.
+    with open(paths["sh"], "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(render_sh(env))
     paths["ps1"].write_text(render_ps1(env), encoding="utf-8")
     return paths
 

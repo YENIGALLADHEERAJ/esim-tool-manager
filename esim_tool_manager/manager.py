@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +25,20 @@ from .runner import Runner, format_command
 from .version import compare, has_upper_bound, parse_version, satisfies
 
 MAX_WORKERS = 8
+
+
+def in_pipx_venv() -> bool:
+    """True when this process runs inside a pipx-managed virtualenv (``.../pipx/venvs/<app>``)."""
+    if sys.prefix == sys.base_prefix:
+        return False
+    prefix = Path(sys.prefix)
+    return prefix.parent.name == "venvs" and any(part.lower() == "pipx" for part in prefix.parts)
+
+
+def base_python() -> Optional[str]:
+    """The interpreter the current virtualenv was created from (the system Python)."""
+    base = getattr(sys, "_base_executable", None)
+    return base if base and os.path.exists(base) and base != sys.executable else shutil.which("python3")
 
 
 @dataclass
@@ -104,12 +119,20 @@ class ToolManager:
 
         Order: the ``python`` setting, then eSim's own virtualenv
         (``~/.esim/env``, where eSim 2.6's installer puts its pip packages and
-        which eSim runs in), then the interpreter running this tool (None).
+        which eSim runs in), then, when this tool was installed with pipx, the
+        system Python that pipx's venv was built from, then the interpreter
+        running this tool (None).
+
+        The pipx step matters: pipx runs the tool in a private, empty virtualenv,
+        so ``sys.executable`` there is never where eSim's packages live, and
+        installing into it would help nobody.
         """
         if self.config.python:
             return self.config.python
         venv = esimcheck.venv_python(self.user_home)
-        return str(venv) if venv else None
+        if venv:
+            return str(venv)
+        return base_python() if in_pipx_venv() else None
 
     def _auto_profile(self) -> Tuple[str, str]:
         names = [p.name for p in available_profiles(self.config.home)]

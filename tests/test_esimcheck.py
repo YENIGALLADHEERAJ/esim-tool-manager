@@ -4,9 +4,11 @@ import contextlib
 import io
 import json
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from esim_tool_manager import cli, esimcheck
 from esim_tool_manager.actionlog import ActionLog
@@ -224,6 +226,28 @@ class AutoProfileTests(unittest.TestCase):
         self.assertEqual(tm.package_manager("pip").python, str(venv))
         tm.config.data["python"] = "/opt/other/python"  # an explicit setting still wins
         self.assertEqual(tm.package_python(), "/opt/other/python")
+
+    def test_pipx_venv_uses_the_system_python(self):
+        """pipx runs the tool in an empty private venv; eSim's packages are in the system Python."""
+        from esim_tool_manager import manager as mgr
+
+        pipx_prefix = str(self.user / ".local" / "share" / "pipx" / "venvs" / "esim-tool-manager")
+        plain_venv = str(self.user / "myproject" / ".venv")
+        system_python = str(self.user / "usr" / "bin" / "python3")
+        touch(Path(system_python))
+        with mock.patch.object(sys, "prefix", pipx_prefix), \
+                mock.patch.object(sys, "base_prefix", "/usr"), \
+                mock.patch.object(sys, "_base_executable", system_python, create=True):
+            self.assertTrue(mgr.in_pipx_venv())
+            self.assertEqual(self.manager().package_python(), system_python)
+            make_install(self.user, "2.6")
+            touch(self.user / ".esim" / "env" / "bin" / "python3")
+            self.assertTrue(self.manager().package_python().endswith("python3"))  # eSim's venv wins
+            self.assertIn(".esim", self.manager().package_python())
+        with mock.patch.object(sys, "prefix", plain_venv), mock.patch.object(sys, "base_prefix", "/usr"):
+            self.assertFalse(mgr.in_pipx_venv())  # a user's own venv is left alone
+        with mock.patch.object(sys, "prefix", "/usr"), mock.patch.object(sys, "base_prefix", "/usr"):
+            self.assertFalse(mgr.in_pipx_venv())
 
     def test_cli_esim_json(self):
         make_install(self.user, "2.6")

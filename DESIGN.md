@@ -242,7 +242,7 @@ Each finding is `ok`, `info`, `warn` or `fail`, with a fix. "eSim not installed"
 
 The default profile is `auto`: `ToolManager` reads eSim's `VERSION` (`2.6` → `esim-2.6`) before loading the registry, falling back to `esim-2.5` when eSim is not installed. When the user pins a profile that doesn't match the installed eSim, `esim` and `doctor` warn and suggest `config set profile auto`.
 
-**Found by testing against real eSim.** The first CI run on a real eSim 2.6 install reported `watchdog` missing although eSim had installed it: eSim 2.6's installer puts its pip packages in `~/.esim/env` (created with `--system-site-packages`). The pip adapter now uses, in order, the `python` setting, eSim's virtualenv, then the tool's own interpreter.
+**Found by testing against real eSim.** The first CI run on a real eSim 2.6 install reported `watchdog` missing although eSim had installed it: eSim 2.6's installer puts its pip packages in `~/.esim/env` (created with `--system-site-packages`). The pip adapter now uses, in order, the `python` setting, eSim's virtualenv, the system Python when running from a pipx virtualenv, then the tool's own interpreter. (The pipx rule came from the CI job that follows the README's Ubuntu instructions: pipx isolates the tool in an empty venv, so looking there for eSim's packages, or installing into it, would be wrong.)
 
 ### Python packages on an externally managed Python (PEP 668)
 

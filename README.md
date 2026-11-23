@@ -281,7 +281,7 @@ DESIGN.md              design document
 
 * The profiles reflect the FOSSEE/eSim `master` and `installers` branches as of November 2026. When eSim changes its installer, update the matching file in `data/profiles/`.
 * On Ubuntu, eSim's NGHDL step builds its own ngspice (in `~/nghdl-simulator`). The manager finds that build, but installing ngspice through apt gives a separate system copy.
-* Python packages are checked in, in order: the interpreter set by `config set python`, eSim's virtualenv (`~/.esim/env`) when it exists, otherwise the Python running the tool. eSim's virtualenv also sees apt's `python3-pyqt6`, so PyQt installed by eSim's installer is detected. They are installed with pip, or with apt when that Python is externally managed (PEP 668) or has no pip.
+* Python packages are checked in, in order: the interpreter set by `config set python`, eSim's virtualenv (`~/.esim/env`) when it exists, the system Python when the tool was installed with pipx (pipx's own virtualenv is empty and never where eSim's packages live), otherwise the Python running the tool. eSim's virtualenv also sees apt's `python3-pyqt6`, so PyQt installed by eSim's installer is detected. They are installed with pip, or with apt when that Python is externally managed (PEP 668) or has no pip.
 * Verilator, GHDL (LLVM) and Icarus Verilog have no winget/Chocolatey packages. On Windows the manager reports them as manual installs and points to MSYS2, which is what eSim's own Windows build uses.
 * Homebrew can only install its current version of a tool, so pins are reported, not enforced, on macOS.
 * winget changes to `PATH` only appear in new terminals. The manager also searches the usual install folders, so it still finds freshly installed tools.
