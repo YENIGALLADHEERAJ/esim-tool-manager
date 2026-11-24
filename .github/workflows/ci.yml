@@ -1,8 +1,11 @@
 name: CI
 
+# Run on demand:  gh workflow run ci.yml
+# It ran on every push until GitHub's free minutes for private repositories were used up
+# ("The job was not started because recent account payments have failed or your spending
+# limit needs to be increased"); every push then showed a red cross unrelated to the code.
+# When minutes are available again (they reset monthly), add `push:` back to run on every push.
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 jobs:

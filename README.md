@@ -230,6 +230,9 @@ Add or override tools without editing code by creating `~/.esim-tool-manager/too
 
 ## Testing
 
+> **CI status.** The workflows ran on every push until GitHub's free minutes for private repositories ran out (the jobs then fail to start with "recent account payments have failed or your spending limit needs to be increased", before any code runs). CI therefore runs on demand now (`gh workflow run ci.yml`). The last full run, on the code submitted here, is [run 45251623734](https://github.com/YENIGALLADHEERAJ/esim-tool-manager/actions/runs/45251623734): all 8 Ubuntu and Windows jobs passed, including the real eSim 2.6 install; only the macOS jobs did not start (see `macos.yml`).
+
+
 ```bash
 python -m unittest discover -s tests -t tests -v      # Windows: py -3 -m unittest ...
 ```
