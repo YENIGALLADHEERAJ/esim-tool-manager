@@ -26,7 +26,7 @@ Its requirements are not guesses: they come from eSim's own installer scripts in
 | **PATH / environment** | `env` writes shell scripts that put every tool on `PATH` and set `ESIM_<TOOL>` variables; `--persist` makes it permanent (user scope only). |
 | **Interfaces** | CLI with tables, colours, `--json` and `--dry-run` on every command; Tkinter GUI with live install output. |
 | **Logging & reports** | Every action is logged; `report` produces a Markdown environment report to attach to bug reports. |
-| **Tested for real** | 103 unit tests (89% line coverage, mypy-clean), plus GitHub Actions that run real installs on Ubuntu (apt + pip), Windows (Chocolatey) and macOS (Homebrew), and one job that **installs real eSim 2.6 with FOSSEE's own installer** and requires every check to pass against it. |
+| **Tested for real** | 105 unit tests (89% line coverage, mypy-clean), plus GitHub Actions that run real installs on Ubuntu (apt + pip), Windows (Chocolatey) and macOS (Homebrew, run on demand), and one job that **installs real eSim 2.6 with FOSSEE's own installer** and requires every check to pass against it. |
 
 ## Requirements
 
@@ -234,11 +234,11 @@ Add or override tools without editing code by creating `~/.esim-tool-manager/too
 python -m unittest discover -s tests -t tests -v      # Windows: py -3 -m unittest ...
 ```
 
-* **103 unit tests**, 89% line coverage, run on any OS in about a minute. A fake command runner and filesystem stand in for real package managers, so they need no network and install nothing. A GUI smoke test opens the real window when a display is available.
+* **105 unit tests**, 89% line coverage, run on any OS in about a minute. A fake command runner and filesystem stand in for real package managers, so they need no network and install nothing. A GUI smoke test opens the real window when a display is available.
 * **GitHub Actions** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on every push:
-  * `ruff` lint and `mypy` static type checking; the unit tests on Ubuntu, Windows and macOS (Python 3.12, plus 3.8 as the oldest supported version), with a coverage gate of 85% on Windows, where the GUI tests also run;
+  * `ruff` lint and `mypy` static type checking; the unit tests on Ubuntu and Windows (Python 3.12, plus 3.8 as the oldest supported version), with a coverage gate of 85% on Windows, where the GUI tests also run;
   * **Ubuntu's own Python** (PEP 668, externally managed): Python packages must be installed through apt, and the README's `pipx install .` must work;
-  * **real installs**: Ubuntu installs ngspice, verilator (+ make, g++), iverilog, ghdl-llvm, xterm and the Python packages with apt and pip; Windows installs ngspice with Chocolatey; macOS installs ngspice and verilator with Homebrew. Each job then checks that `esim-tm list --json` reports every tool as `ok` with a path on disk, and publishes the environment report in the job summary.
+  * **real installs**: Ubuntu installs ngspice, verilator (+ make, g++), iverilog, ghdl-llvm, xterm and the Python packages with apt and pip; Windows installs ngspice with Chocolatey; macOS installs ngspice and verilator with Homebrew. The macOS jobs live in [`macos.yml`](.github/workflows/macos.yml) and run on demand: GitHub bills macOS at 10x on private repositories, and the free allowance ran out. They passed on every commit up to `005bea2` (unit tests: `7337626`). Each job then checks that `esim-tm list --json` reports every tool as `ok` with a path on disk, and publishes the environment report in the job summary.
   * **every tool at once** ([`screenshot.yml`](.github/workflows/screenshot.yml), run by hand): installs all 19 tools of the eSim 2.6 profile on Ubuntu with the tool manager itself, requires every row to be `ok`, then screenshots the GUI on a virtual display. It found that PyPI's `hdlparse` no longer builds, so the tool now installs eSim's pinned `pyhdlparser` fork from GitHub, as eSim's installer does;
   * **real eSim**: installs eSim 2.6 from FOSSEE/eSim master with eSim's own `install-eSim.sh`, then requires `esim-tm esim` to pass, the `auto` profile to match eSim's `VERSION`, and `doctor` to find every required tool. This job found a real bug: eSim keeps its pip packages in `~/.esim/env`, so they must be checked there, not in the system Python.
 

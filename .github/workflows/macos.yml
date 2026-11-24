@@ -1,0 +1,49 @@
+name: macOS (manual)
+
+# macOS runners are billed at 10x on private repositories, and the free allowance for
+# them ran out, which made every push show a red cross although the code was fine
+# ("The job was not started because recent account payments have failed or your
+# spending limit needs to be increased"). They are kept here and run on demand:
+#   gh workflow run macos.yml
+# History: integration-macos passed on every commit up to 005bea2; the macOS unit tests
+# passed on 7337626 and did not complete on later commits (queue, then the billing limit).
+on:
+  workflow_dispatch:
+
+jobs:
+  unit-tests-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Unit tests
+        run: python -m unittest discover -s tests -t tests -v
+      - name: Package installs and runs
+        run: |
+          pip install .
+          esim-tm --version
+          esim-tm profiles
+
+  integration-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install with Homebrew
+        run: python -m esim_tool_manager install ngspice verilator --yes
+      - name: Verify
+        run: >
+          python -m esim_tool_manager list --json ngspice verilator make g++
+          | python .github/scripts/assert_tools.py
+      - name: Environment report
+        run: |
+          python -m esim_tool_manager report -o report-macos.md
+          cat report-macos.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: report-macos
+          path: report-macos.md

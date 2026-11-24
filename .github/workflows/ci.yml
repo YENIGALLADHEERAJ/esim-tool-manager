@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]   # macOS runs by hand: see macos.yml
         python: ["3.12"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -215,25 +215,3 @@ jobs:
         with:
           name: report-windows
           path: report-windows.md
-
-  integration-macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - name: Install with Homebrew
-        run: python -m esim_tool_manager install ngspice verilator --yes
-      - name: Verify
-        run: >
-          python -m esim_tool_manager list --json ngspice verilator make g++
-          | python .github/scripts/assert_tools.py
-      - name: Environment report
-        run: |
-          python -m esim_tool_manager report -o report-macos.md
-          cat report-macos.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: report-macos
-          path: report-macos.md
